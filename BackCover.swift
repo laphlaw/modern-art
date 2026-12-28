@@ -22,7 +22,7 @@ struct CoverAlbum: Equatable {
         url.percentEncodedQuery=url.percentEncodedQuery?.replacingOccurrences(of:"+",with:"%2B")
         return url.url!
     }
-    func candidates(_ data:Data,disc:Bool=false) throws -> [String] {
+    func candidates(_ data:Data,kind:BackCover.Kind) throws -> [String] {
         let result=try JSONSerialization.jsonObject(with:data) as? [String:Any]
         guard let releases=result?["releases"] as? [[String:Any]] else {throw URLError(.cannotParseResponse)}
         var ids=[String]()
@@ -37,8 +37,8 @@ struct CoverAlbum: Equatable {
             if let media=release["media"] as? [[String:Any]],!media.isEmpty,
                !media.contains(where:{($0["format"] as? String ?? "").contains("CD")}) {continue}
             let art=release["cover-art-archive"] as? [String:Any]
-            guard disc || art?["back"] as? Bool != false,!ids.contains(id) else {continue}
-            if art?["back"] as? Bool == true {ids.insert(id,at:0)} else {ids.append(id)}
+            guard kind == .disc || art?[kind.rawValue] as? Bool != false,!ids.contains(id) else {continue}
+            if art?[kind.rawValue] as? Bool == true {ids.insert(id,at:0)} else {ids.append(id)}
         }
         return ids
     }
@@ -47,7 +47,19 @@ struct CoverAlbum: Equatable {
 // Serial lookups keep MusicBrainz requests over a second apart, including
 // after a skip. Only the current album may replace the texture on screen.
 final class BackCover {
-    private let disc:Bool
+    enum Kind:String {case front,back,disc}
+    private let kind:Kind
+    private var disc:Bool {kind == .disc}
+    // The three lookups share release metadata, but keep separate artwork caches.
+    final class ReleaseSearch {
+        var last:(key:String,data:Data,until:Date)?
+        func cached(_ album:CoverAlbum)->Data? {
+            guard let last,last.key==album.key,last.until>Date() else {return nil}
+            return last.data
+        }
+    }
+    private let search:ReleaseSearch
+    private var prefetch:Task<Void,Never>?
     private(set) var discs=[URL]()
     private var index=0
     private let cache=NSCache<NSString,NSData>()
@@ -65,6 +77,7 @@ final class BackCover {
     }
     private func invalidate(){
         lookup?.cancel()
+        prefetch?.cancel()
         current=nil
         releaseLink=nil
         expires=nil
@@ -125,7 +138,7 @@ final class BackCover {
         SHA256.hash(data:Data(album.key.utf8)).map{String(format:"%02x",$0)}.joined()
     }
     private func localFile(_ album:CoverAlbum)->URL? {
-        return localDirectory?.appendingPathComponent(hash(album)+(disc ? ".disc":".back"))
+        return localDirectory?.appendingPathComponent(hash(album)+"."+kind.rawValue)
     }
     func setLocal(_ data:Data?,for album:CoverAlbum) throws {
         guard let file=localFile(album) else {throw URLError(.cannotCreateFile)}
@@ -148,14 +161,33 @@ final class BackCover {
         return CGImageSourceCreateImageAtIndex(source,0,nil) != nil
     }
     private let session:URLSession
-    init(disc:Bool=false,session:URLSession=URLSession(configuration:.ephemeral),
+    init(_ kind:Kind = .back,search:ReleaseSearch=ReleaseSearch(),session:URLSession=URLSession(configuration:.ephemeral),
          directory:URL?=FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask).first?.appendingPathComponent("local.prism.albumart/BackScans"),
          localDirectory:URL?=FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask).first?.appendingPathComponent("Modern Art/Artwork")){
-        self.disc=disc
+        self.kind=kind
+        self.search=search
         self.localDirectory=localDirectory
-        self.directory=disc ? directory?.appendingPathComponent("Discs"):directory
+        switch kind {
+        case .disc: self.directory=directory?.appendingPathComponent("Discs")
+        case .front: self.directory=directory?.appendingPathComponent("Fronts")
+        case .back: self.directory=directory
+        }
         self.session=session
         cache.totalCostLimit=32*1024*1024
+    }
+    private func cacheOtherDiscs(_ album:CoverAlbum) {
+        guard disc,discs.count>1,let base=cacheFile(album) else {return}
+        let selected=index,urls=discs
+        prefetch=Task { @MainActor in
+            for (number,url) in urls.enumerated() where number != selected {
+                guard !Task.isCancelled,current==album else {return}
+                let file=base.appendingPathExtension(String(number))
+                if let bytes=try? Data(contentsOf:file),usable(bytes) {continue}
+                // A missed bonus disc can still be requested explicitly with N.
+                guard let data=try? await fetch(url),!Task.isCancelled,current==album,usable(data) else {continue}
+                try? data.write(to:file,options:.atomic)
+            }
+        }
     }
     func nextDisc(show:@escaping (Data?)->Void){
         guard disc,discs.count>1,let album=current else {return}
@@ -169,6 +201,7 @@ final class BackCover {
         releaseLink=nil
         expires=nil
         lookup?.cancel()
+        prefetch?.cancel()
         if number==0 && current?.key != album?.key {discs=[]}
         index=number
         current=album
@@ -194,10 +227,16 @@ final class BackCover {
         let manifest=cacheFile(album)?.appendingPathExtension("json")
         if disc,let manifest,let saved=try? Data(contentsOf:manifest),
            let urls=try? DiscCatalog.originals(saved) {discs=urls}
-        if let data=cache.object(forKey:cacheKey){state = .cached; show(data as Data);return}
+        if let data=cache.object(forKey:cacheKey){
+            state = .cached
+            cacheOtherDiscs(album)
+            show(data as Data)
+            return
+        }
         if let file,let data=try? Data(contentsOf:file),usable(data) {
             cache.setObject(data as NSData,forKey:cacheKey,cost:data.count)
             state = .cached
+            cacheOtherDiscs(album)
             show(data)
             return
         }
@@ -264,6 +303,7 @@ final class BackCover {
                                 if source == .archive {cache.setObject(bytes as NSData,forKey:cacheKey,cost:bytes.count)}
                                 releaseLink=link
                                 if link != nil {expires=Date().addingTimeInterval(5*3600)}
+                                cacheOtherDiscs(album)
                                 state = .downloaded
                                 show(bytes)
                                 return
@@ -302,20 +342,25 @@ final class BackCover {
         if disc && discs.indices.contains(number) {
             ids=["cached"]
         } else {
-            while Self.nextSearch>Date() {
+            while search.cached(album)==nil && Self.nextSearch>Date() {
                 try await Task.sleep(nanoseconds:UInt64(max(0,Self.nextSearch.timeIntervalSinceNow)*1e9))
             }
             try Task.checkCancellation()
-            Self.nextSearch=Date().addingTimeInterval(1.2)
-            let results=try await fetch(album.search)
-            ids=try album.candidates(results,disc:disc)
+            let results:Data
+            if let cached=search.cached(album) {results=cached}
+            else {
+                Self.nextSearch=Date().addingTimeInterval(1.2)
+                results=try await fetch(album.search)
+            }
+            ids=try album.candidates(results,kind:kind)
+            search.last=(album.key,results,Date().addingTimeInterval(300))
         }
         var failure:Error?
         for id in ids.prefix(8) {
             try Task.checkCancellation()
             do {
                 let base=URL(string:"https://coverartarchive.org/release/\(id)")!
-                var url=base.appendingPathComponent("back")
+                var url=base.appendingPathComponent(kind.rawValue)
                 var catalog:Data?
                 if disc {
                     if id=="cached" {url=discs[number]}
@@ -357,7 +402,7 @@ final class BackCover {
         for row in rows {
             guard let artist=row["strArtist"] as? String,let title=row["strAlbum"] as? String,
                   CoverAlbum(artist,title)?.key==album.key,
-                  let link=row[disc ? "strAlbumCDart":"strAlbumBack"] as? String,
+                  let link=row[disc ? "strAlbumCDart":kind == .front ? "strAlbumThumb":"strAlbumBack"] as? String,
                   let image=URL(string:link),image.scheme=="https",let host=image.host,
                   host=="theaudiodb.com" || host.hasSuffix(".theaudiodb.com") else {continue}
             try Task.checkCancellation()

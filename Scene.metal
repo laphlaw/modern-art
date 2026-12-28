@@ -359,17 +359,18 @@ float3 shardPosition(Facet facet,device const Pose *frames,constant float *u,thr
     float z=facet.localID.z*(thickness/.009);
     path.z+=.0045-.5*thickness;
     float3 local=spinGlass(rot,float3(rest-center,z));
-    if(u[38]>0.){
+    if(u[38]>0. || u[42]>0.){
         // Tangential launch velocity omega x radius at the fragment center.
         // Preserve the baked impulse, and let detached pieces travel freely.
-        path+=float3(-center.y*u[40],center.x*u[40],center.x*u[41]);
+        float arm=u[42]>0. ? .08-.5*thickness : 0.;
+        path+=float3(-center.y*u[40]-arm*u[41],center.x*u[40],center.x*u[41]);
         local.xy=rotate2(local.xy,u[40]);
         local.xz=rotate2(local.xz,u[41]);
     }
     return path+local;
 }
 float carriedYaw(constant float *u){
-    return u[38]>0. ? 0. : .125*(1.-exp(-max(0.,u[23]-u[24])));
+    return (u[38]>0. || u[42]>0.) ? 0. : .125*(1.-exp(-max(0.,u[23]-u[24])));
 }
 vertex GlassPoint glassVertex(uint v [[vertex_id]],constant float *u [[buffer(0)]],
     device const Facet *mesh [[buffer(1)]],device const Pose *frames [[buffer(2)]]){
@@ -960,9 +961,9 @@ fragment float4 lensPass(float4 pos [[position]],constant float *u [[buffer(0)]]
     float z=depth.read(uint2(pos.xy));
     float impactTime=u[23]-u[24];
     // Zero is the idle pose, including Bullet off and the wait between shots.
-    if(u[30]==0. && u[23]>0. && impactTime<1.63)
+    if(u[38]==0. && u[30]==0. && u[23]>0. && impactTime<1.63)
         sum=wake(src,sum,uv,size,u[23],u[29],u[24],strikePoint(u),uint(u[28]),u);
-    if(u[4]==4. && impactTime>=0. && impactTime<.85){
+    if(u[4]==4. && u[43]==0. && impactTime>=0. && impactTime<.85){
         float2 p=(pos.xy-.5*size)/min(size.x,size.y)-glassScreen(float3(strikePoint(u),.0045),u);
         float d=length(p);
         float flash=exp(-impactTime*10.);
@@ -997,6 +998,24 @@ struct Projectile {
     float3 normal,view;
     float station;
 };
+// The projectile and its wake share the same contact plane and lens.
+float3 projectileOrigin(constant float *u){
+    return float3(strikePoint(u),.0045-u[35]*(u[43]>0. ? .5 : u[30]));
+}
+float4 projectileClip(float3 pos,float3 strike,constant float *u){
+    float4 clip=glassClip(pos,u);
+    if(u[38]>0.){
+        float3 center=glassWorld(strike,u);
+        float dist=lensZ-pos.z;
+        // Retain lens perspective on the near side. Behind the disc,
+        // compress depth so the receding bullet clears the silhouette
+        // and continues out of frame instead of vanishing at the horizon.
+        float ratio=dist/(lensZ-center.z);
+        float w=glassClip(center,u).w*(ratio>1. ? 1.+.25*(1.-exp(-4.*(ratio-1.))) : ratio);
+        clip.zw=float2(w*(1.-.11/max(.01,dist)),w);
+    }
+    return clip;
+}
 vertex Projectile bulletVertex(uint index [[vertex_id]], constant float *u [[buffer(0)]]) {
     const float2 profile[17]={
         float2(0,0),float2(.002,.009),float2(.007,.016),float2(.016,.024),
@@ -1012,12 +1031,12 @@ vertex Projectile bulletVertex(uint index [[vertex_id]], constant float *u [[buf
     float3 velocity=float3(u[31],u[32],u[33])/u[24];
     float3 axis=normalize(velocity),right=normalize(cross(axis,float3(0,1,0)));
     float3 radial=cos(a)*right+sin(a)*cross(axis,right);
-    float3 tip=float3(strikePoint(u),u[30]>0. ? .0045-u[35]:.0045)+velocity*(u[29]-u[24]);
+    float3 strike=projectileOrigin(u);
+    float3 tip=strike+velocity*(u[29]-u[24]);
     float3 pos=glassWorld(tip-axis*point.x+radial*point.y,u);
     float camera=lensZ;
-    float dist=camera-pos.z;
     Projectile o;
-    o.position=glassClip(pos,u);
+    o.position=projectileClip(pos,strike,u);
     o.view=float3(0.,0.,camera)-pos;
     o.normal=radial*tangent.x+axis*tangent.y;
     o.normal.xz=rotate2(o.normal.xz,u[37]);
@@ -1036,6 +1055,7 @@ fragment float4 bulletSurface(Projectile g [[stage_in]],constant float *u [[buff
     if(g.station>.239)body*=.6;
     // Keep a warm rim against the dark opening behind the artwork.
     body+=float3(.62,.26,.07)*pow(1.-abs(dot(n,v)),2.);
+    if(u[38]>0.)body+=float3(.16,.074,.024);
     return float4(body,1.);
 }
 
@@ -1093,7 +1113,7 @@ vertex ChipPoint chipVertex(uint index [[vertex_id]],constant float *u [[buffer(
     float3 p=pos;
     float yaw=carriedYaw(u);
     p.xz=rotate2(p.xz,yaw);
-    n.xz=rotate2(n.xz,yaw+u[37]);
+    n.xz=rotate2(n.xz,yaw+u[37]+(u[42]>0. ? u[41]:0.));
     p=glassWorld(p,u);
     float dist=lensZ-p.z;
     ChipPoint o;
@@ -1168,8 +1188,8 @@ fragment float4 impactSurface(ImpactPoint g [[stage_in]]){
     return float4(hot*core*1.85+float3(1.,.26,.03)*aura*.31,g.strength);
 }
 
-// Rear shots travel almost along the view axis. Project the wake in depth
-// so the vapor expands toward the lens without crossing in front of the tip.
+// Share the bullet's perspective and depth test on both sides of the disc.
+// Each group of 84 billboards spans one launch-vector length.
 struct RearVapor {
     float4 position [[position]];
     float2 local;
@@ -1179,13 +1199,23 @@ vertex RearVapor rearVaporVertex(uint index [[vertex_id]],constant float *u [[bu
     uint i=index/6,k=index%6;
     uint key=uint(u[28])+i*13;
     float a=chipRand(key),b=chipRand(key+1),c=chipRand(key+2);
-    float3 dir=normalize(float3(u[31],u[32],u[33]));
-    float3 base=float3(strikePoint(u),.0045-u[35]);
-    float3 tail=base+float3(u[31],u[32],u[33])*((u[29]-u[24])/u[24])-dir*.24;
-    float z=.016+2.45*(float(i)+.62*a)/84.;
-    float age=(tail.z-z)/3.225;
+    float3 flight=float3(u[31],u[32],u[33]);
+    float3 base=projectileOrigin(u);
+    // Sample along the flight axis, not the local depth of a tilted disc.
+    // Emit only after the back of the jacket passes each sample.
+    float travel=length(flight);
+    bool rear=u[30]>0.;
+    float station=(float(i)+.62*a)/84.;
+    float z=(rear ? .02+.98*station : station-1.)*travel;
+    float passed=(z+.24)*u[24]/travel;
+    float now=u[29]-u[24];
+    float age=(now-passed)/12.5;
+    if(u[43]==0.){
+        float rate=rear ? 4.3 : 2.1;
+        age+=(max(0.,now)-max(0.,passed))*(1./rate-1./12.5);
+    }
     float t=max(0.,age);
-    float3 center=base+dir*((z-base.z)/dir.z);
+    float3 center=glassWorld(base+flight*(z/travel),u);
     float phase=chipRand(uint(u[28]))*6.283185;
     float2 curl=float2(sin(z*9.+phase+t*4.),cos(z*7.+phase-t*3.));
     center.xy+=(.012+.055*t)*curl+.031*(float2(a,c)-.5);
@@ -1194,11 +1224,13 @@ vertex RearVapor rearVaporVertex(uint index [[vertex_id]],constant float *u [[bu
     float radius=(ring ? .123+.052*c : .067+.041*b)+t*.117;
     float2 corner=float2(k==1||k==2||k==4 ? 1.:-1.,k==2||k==4||k==5 ? 1.:-1.);
     float2 offset=rotate2(corner*float2(1.,.74+.32*a),b*6.28+t*(c-.5)*2.5);
-    float dist=lensZ-z;
+    float dist=lensZ-center.z;
     RearVapor o;
-    o.position=glassClip(glassWorld(center,u)+float3(offset*radius,0.),u);
+    o.position=projectileClip(center+float3(offset*radius,0.),base,u);
     o.local=corner;o.seed=a*59.;o.age=t;o.ring=ring?1.:0.;
-    o.alpha=smoothstep(0.,.035,age)*(1.-smoothstep(.18,1.02,t))*(1.-smoothstep(2.13,2.5,z));
+    o.alpha=smoothstep(0.,.025,age)*(1.-smoothstep(.18,1.02,t))*smoothstep(.22,.68,dist);
+    if(!rear) o.alpha*=1.45;
+    if(o.alpha<.001) o.position=float4(2.,2.,2.,1.);
     return o;
 }
 fragment float4 rearVaporSurface(RearVapor g [[stage_in]]){
@@ -1211,7 +1243,7 @@ fragment float4 rearVaporSurface(RearVapor g [[stage_in]]){
     float r=length(p)+.26*roll;
     float edge=r-.62-.15*(fog-.5);
     float arc=exp(-edge*edge*96.)*smoothstep(.22,.69,fog)*.74;
-    float cloud=(1.-smoothstep(.04,.91,r))*smoothstep(.16,.79,fog)*.24;
+    float cloud=(1.-smoothstep(.04,.91,r))*smoothstep(.16,.79,fog)*.34;
     float3 mist=mix(float3(.27,.42,.47),float3(.86,.97,1.),fog);
     return float4(mist,g.alpha*mix(cloud,arc,g.ring)*(1.-smoothstep(.83,1.,length(p))));
 }

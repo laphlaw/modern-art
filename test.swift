@@ -2,15 +2,70 @@ import Foundation
 @main struct Test {
     static func main(){
         var disc=GlassReplay()
-        for _ in 0..<1000 {
+        var recent=[Bool](),directions=Set<Int>()
+        var misses=0
+        for i in 0..<1000 {
             disc.schedule(disc:true)
+            if i%3==0 {disc.schedule(disc:true)}
+            disc.lockFlight(orientation:0,disc:true)
+            recent.append(disc.throughHole)
+            if recent.count>10 {recent.removeFirst()}
+            if recent.count==10 {precondition(recent.filter{$0}.count>=3)}
+            if disc.throughHole {misses+=1}
+            let path=disc.launchVector
+            let quadrant=(path.x>0 ? 1:0)+(path.y>0 ? 2:0)
+            directions.insert(quadrant+(disc.fromBehind ? 4:0)+(disc.throughHole ? 8:0))
             let p=disc.target
             let r=sqrt(p.x*p.x+p.y*p.y)
-            precondition(r>=0.22 && r<0.95)
+            precondition(disc.throughHole ? r==0 : r>=0.22 && r<0.95)
+            disc.restart()
+            disc.lockFlight(orientation:0,disc:false)
+            precondition(!disc.throughHole)
         }
-        print("1,000 CD impacts clear the hub and rim")
+        precondition(directions.count==16 && misses>=300)
+        print("Every 10 CD launches include at least 3 misses. All quadrants covered. 1,000 Jewel Case hits.")
         for rear in [false,true] {
-            disc.restart(behind:rear,disc:true)
+            disc.restart(behind:rear,disc:true,miss:true)
+            let v=disc.launchVector
+            let slope=sqrt(v.x*v.x+v.y*v.y)/abs(v.z)
+            precondition(disc.target == .zero && 0.05*sqrt(1+slope*slope)+GlassReplay.shardDepth*slope < 0.125)
+            for degree in -90...90 {
+                let yaw=Float(degree) * .pi/180
+                let path=disc.aimedFlight(faceYaw:yaw)
+                let dz=path.x*sin(yaw)+path.z*cos(yaw)
+                precondition(rear ? dz>0 : dz<0)
+                let lateral=hypot(path.x*cos(yaw)-path.z*sin(yaw),path.y)
+                if !rear {
+                    // At the end of the pass even a 32:9 frame must be clear.
+                    precondition((lateral*12/3.5-0.25)*0.40/1.25 > 1.85)
+                }
+                let slope=hypot(path.x,path.y)/abs(path.z)
+                precondition(0.05*sqrt(1+slope*slope)+GlassReplay.shardDepth*slope < 0.125)
+            }
+            disc.lockFlight(orientation:0.75,disc:true)
+            for fps:Float in [30,60,120] {
+                var run=disc
+                var frame=0
+                while !run.finished {
+                    run.step(1/fps)
+                    frame+=1
+                    precondition(Float(frame)/fps<2.2)
+                    precondition(abs(run.projectileTime-Float(frame)*GlassReplay.speed/fps)<0.001)
+                }
+            }
+            var elapsed:Float=0
+            var lingering=false
+            while !disc.finished {
+                elapsed+=1/60
+                disc.step(1/60)
+                precondition(disc.projectileTime==disc.time && elapsed<3.1)
+                if !rear || disc.time<GlassReplay.contact {precondition(!disc.rearWakeVisible)}
+                if rear && disc.time>GlassReplay.contact+3.98 && disc.rearWakeVisible {lingering=true}
+                precondition(abs(disc.discOffset-(disc.time-GlassReplay.contact)/GlassReplay.speed)<0.0001)
+            }
+            precondition(disc.time>disc.clearance && lingering==rear && !disc.rearWakeVisible)
+            disc.restart(behind:rear,disc:true,miss:false)
+            var wake=[disc.rearWakeVisible]
             var offsets=[disc.discOffset]
             while !disc.finished {
                 let prior=disc.time
@@ -18,12 +73,14 @@ import Foundation
                 if prior<disc.clearance && disc.time>prior {
                     precondition(disc.discOffset>offsets.last!)
                 }
+                wake.append(disc.rearWakeVisible)
                 offsets.append(disc.discOffset)
             }
+            precondition(wake.contains(true)==rear && wake.elementsEqual(wake.reversed()))
             precondition(offsets.contains(where:{$0>0}))
             precondition(offsets.elementsEqual(offsets.reversed()))
         }
-        print("CD motion through impact and reverse passed")
+        print("CD full-speed passes at 30/60/120 fps, smoke, impact and reverse passed")
         let meter = Meter()
         var hits = 0, cracks = 0
         for i in 0..<200 {

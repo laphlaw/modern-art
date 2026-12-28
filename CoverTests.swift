@@ -53,6 +53,7 @@ final class CoverFixture:URLProtocol {
                 ["image":base+"/main.jpg","types":["Medium"],"thumbnails":["1200":base+"/small.jpg"]]
             ]
             data=try! JSONSerialization.data(withJSONObject:["images":images])
+        } else if url.path.hasSuffix("/front") {data=Self.image
         } else if url.path.hasSuffix("/main.jpg") || url.path.hasSuffix("/extra.jpg") {
             data=Self.image
         } else if url.path.contains(Self.first){status=404}
@@ -92,7 +93,62 @@ final class CoverFixture:URLProtocol {
         view.flip()
         precondition(view.mode == .rotate && view.angle==0)
         precondition(JewelCaseView(.back).angle == .pi)
-        print("Jewel Case rotation and fixed sides passed")
+        var delayed=JewelCaseView(.rotate)
+        delayed.advance(10)
+        delayed.receivedBack()
+        precondition(delayed.waitingForFront && delayed.angle == .pi)
+        delayed.advance(0)
+        delayed.advance(4)
+        precondition(delayed.waitingForFront)
+        delayed.advance(2)
+        precondition(!delayed.waitingForFront && cos(delayed.angle)>0)
+        delayed.advance(14)
+        precondition(!delayed.waitingForFront && cos(delayed.angle)<0)
+        delayed.receivedBack()
+        delayed.flip()
+        precondition(!delayed.waitingForFront)
+        delayed.receivedBack()
+        precondition(!delayed.waitingForFront)
+        delayed.flip()
+        delayed.receivedBack()
+        delayed.select(.back)
+        precondition(!delayed.waitingForFront)
+        delayed.receivedBack()
+        precondition(!delayed.waitingForFront)
+        print("Jewel Case rotation, delayed scans and fixed sides passed")
+        for speed:Float in [0.25,1,4] {
+            for behind in [false,true] {
+                var moving=JewelCaseView(.rotate)
+                moving.advance(4.99)
+                let start=moving.angle
+                moving.beginShot(speed:speed)
+                precondition(cos(start)>0 && cos(moving.contactAngle)<0)
+                let rate=speed*Float.pi/10
+                var shot=GlassReplay(behind:behind)
+                var poses=[Float]()
+                while !shot.finished {
+                    moving.sampleShot(shot.time)
+                    let pose=moving.angle-moving.fragmentYaw(shot.time)
+                    if shot.time<=GlassReplay.contact {
+                        precondition(abs(pose-start-rate*shot.time/GlassReplay.speed)<0.00001)
+                    }
+                    poses.append(pose)
+                    shot.step(poses.count%2==0 ? 1/60 : 1/90)
+                }
+                moving.sampleShot(shot.time)
+                poses.append(moving.angle)
+                precondition(poses.elementsEqual(poses.reversed()))
+                precondition(abs(-moving.fragmentYaw(GlassReplay.contact+0.001)/0.001-rate)<0.002)
+            }
+        }
+        for side:JewelCaseView.Mode in [.front,.back] {
+            var fixed=JewelCaseView(side)
+            let angle=fixed.angle
+            fixed.beginShot(speed:4)
+            fixed.sampleShot(4)
+            precondition(fixed.angle==angle && fixed.fragmentYaw(4)==0)
+        }
+        print("Continuous approach, impact velocity, side crossing and exact rewind passed")
         var turn=CoverTurn()
         for n in 0...80 {
             let angle=turn.rotation(remaining:8-Float(n)/10,duration:8,available:true)
@@ -131,7 +187,7 @@ final class CoverFixture:URLProtocol {
         precondition(result==nil)
         reopened.select(query){result=$0}
         precondition(result==CoverFixture.image)
-        let discs=BackCover(disc:true,session:URLSession(configuration:config),directory:folder,localDirectory:folder.appendingPathComponent("Local"))
+        let discs=BackCover(.disc,session:URLSession(configuration:config),directory:folder,localDirectory:folder.appendingPathComponent("Local"))
         var loaded=0
         discs.select(query){if $0 != nil {loaded+=1}}
         try await Task.sleep(nanoseconds:1_500_000_000)
@@ -139,7 +195,7 @@ final class CoverFixture:URLProtocol {
         precondition(loaded==1 && discs.discs.map{$0.lastPathComponent}==["main.jpg","extra.jpg"])
         discs.nextDisc {if $0 != nil {loaded+=1}}
         try await Task.sleep(nanoseconds:650_000_000)
-        precondition(loaded==2)
+        precondition(loaded==2 && discs.status(for:query) == .cached)
         discs.nextDisc {if $0 != nil {loaded+=1}}
         precondition(loaded==3 && discs.status(for:query) == .cached)
         let other=CoverAlbum("Other","Evening")!
@@ -165,12 +221,12 @@ final class CoverFixture:URLProtocol {
         print("MusicBrainz 503 countdown and recovery passed")
         let fallback=CoverAlbum("Fallback","Evening")!
         for disc in [false,true] {
-            let loader=BackCover(disc:disc,session:URLSession(configuration:config),directory:folder,localDirectory:folder.appendingPathComponent("Local"))
+            let loader=BackCover(disc ? .disc : .back,session:URLSession(configuration:config),directory:folder,localDirectory:folder.appendingPathComponent("Local"))
             CoverFixture.busyOnce=disc
             loader.select(fallback){result=$0}
             for _ in 0..<40 where result==nil {try await Task.sleep(nanoseconds:50_000_000)}
             precondition(result==CoverFixture.image && loader.label(for:fallback)=="TheAudioDB Downloaded")
-            let fresh=BackCover(disc:disc,session:URLSession(configuration:config),directory:folder,localDirectory:folder.appendingPathComponent("Local"))
+            let fresh=BackCover(disc ? .disc : .back,session:URLSession(configuration:config),directory:folder,localDirectory:folder.appendingPathComponent("Local"))
             fresh.select(fallback){result=$0}
             precondition(result==CoverFixture.image && fresh.label(for:fallback)=="TheAudioDB Cached")
             try fresh.setLocal(CoverFixture.image,for:fallback)
@@ -187,11 +243,21 @@ final class CoverFixture:URLProtocol {
         for _ in 0..<80 where result==nil {try await Task.sleep(nanoseconds:50_000_000)}
         precondition(result==CoverFixture.image && authenticated.provider == .discogs)
         precondition(authenticated.releaseLink?.lastPathComponent=="42")
-        let authDisc=BackCover(disc:true,session:URLSession(configuration:config),directory:nil,localDirectory:nil)
+        let authDisc=BackCover(.disc,session:URLSession(configuration:config),directory:nil,localDirectory:nil)
         authDisc.setDiscogsToken("test")
         authDisc.select(third){result=$0}
         for _ in 0..<80 where result==nil {try await Task.sleep(nanoseconds:50_000_000)}
         precondition(result==CoverFixture.disc && authDisc.provider == .discogs)
+        let shared=BackCover.ReleaseSearch()
+        let all:[BackCover]=[.front,.back,.disc].map { (kind:BackCover.Kind) in
+            BackCover(kind,search:shared,session:URLSession(configuration:config),directory:folder.appendingPathComponent("all"),localDirectory:nil)
+        }
+        for loader in all {loader.select(query){_ in}}
+        for _ in 0..<60 where !all.allSatisfy({$0.status(for:query) == .downloaded}) {
+            try await Task.sleep(nanoseconds:50_000_000)
+        }
+        precondition(all.allSatisfy{$0.status(for:query) == .downloaded})
+        print("Concurrent front, back and CD downloads passed")
         print("Provider fallback, cache identity, local overrides and Discogs attribution passed")
         print("Original disc selection, bonus switching and cache passed")
         print("Cover lookup, missing scan, cache, cancellation and rotation tests passed")

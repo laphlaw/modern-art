@@ -44,13 +44,15 @@ The top bar shows DEPTH when Vision masks and the filled background are ready an
 
 ## Artwork status
 
-Press **A** to hide or show the artwork line below the main status. Front shows whether the artwork came from Now Playing or a local file. Back and CD show the last lookup for the current album. Open Jewel Case for the back cover or Spinning CD for the disc. Idle means no completed lookup. Downloaded means the named provider returned a valid image, while Cached means the app reused a scan. Not found means no matching scan was found. If a request fails, the line shows the reason and a countdown until the next attempt. Searching and Downloading show when the request resumes. Failed means retries ran out.
+Press **A** to show or hide the **Front cover**, **Back cover**, and **CD art** indicators. Each shows its status above its source. A green check means the image was loaded from the player or a local file, downloaded from a provider, or reused from cache. A retry shows the reason and time remaining. Not found means the providers had no matching scan.
+
+Every playback mode looks up the back cover and CD art when the album changes. If Now Playing supplies no usable front cover, Modern Art also checks the Cover Art Archive and TheAudioDB for one. Dropping a custom image suspends album lookups until playback takes over again.
 
 ### Artwork sources
 
 For the playing album, **U** imports a local back in Jewel Case or a local disc in Spinning CD. **Shift-U** removes the active override. Imported copies live in `~/Library/Application Support/Modern Art/Artwork`. The original file stays untouched.
 
-Both modes check local overrides and cached scans first. If MusicBrainz or the Cover Art Archive is busy or lacks a match, Modern Art sends the artist and album to [TheAudioDB](https://www.theaudiodb.com/free_music_api) and checks its dedicated back or CD field. The app only requests secondary discs from the matching archive edition. The debug line preserves the provider name on cache hits.
+Artwork lookups check local overrides and cached scans first. If MusicBrainz or the Cover Art Archive is busy or lacks a match, Modern Art sends the artist and album to [TheAudioDB](https://www.theaudiodb.com/free_music_api) and checks its dedicated back or CD field. The app only requests secondary discs from the matching archive edition. The debug line preserves the provider name on cache hits.
 
 For personal, noncommercial use, press **K** and enter a [Discogs personal access token](https://www.discogs.com/settings/developers) to enable an additional fallback for this session. Apply a blank field to disconnect. Discogs receives the artist and album only when earlier sources cannot supply the image. The app estimates the image type from the proportions and circular edge of secondary images, so a match can be wrong. Click the Discogs credit to see the release. Discogs images are excluded from the persistent artwork cache.
 
@@ -58,19 +60,19 @@ This application uses Discogs’ API but is not affiliated with, sponsored or en
 
 ## Spinning CD
 
-Press **S** to open Spinning CD. **Spin** (**I**) toggles the disc’s eight-second spin around its center. **Rotate** (**T**) toggles the turn around its vertical axis. Use either motion, both, or neither. Pausing playback freezes both. Press **N** to cycle available scans on a multi-disc edition. Launch directly with `open "Modern Art.app" --args --disc`.
+Press **S** to open Spinning CD. **Spin** (**I**) toggles the disc’s eight-second spin around its center. **Rotate** (**T**) toggles the turn around its vertical axis. Use either motion, both, or neither. The **Spin** and **Rotate** sliders each range from 0.25× to 4× in 0.25× steps. At 1× a spin takes 8 seconds and a rotation takes 20 seconds. Each speed is saved independently of Jewel Case. Changes during a shot apply after it finishes. Pausing playback freezes both. Press **N** to cycle available scans on a multi-disc edition. Launch directly with `open "Modern Art.app" --args --disc`.
 
-Click Bullet or press **P** for automatic shots. All three settings are saved separately from Jewel Case. **G** fires immediately, **V** fires from the front and **B** from behind. These shortcuts also enable automatic shots. Enabled motions continue through contact. Shards carry the disc’s motion into the break and retrace their paths during rewind.
+Click Bullet or press **P** for automatic shots. Shots approach from random angles around the full circle. At least three shots in every ten CD launches pass through the center hole without shattering the disc. Jewel Case shots always hit. Center-hole shots stay at full speed for the entire flight. Smoke follows the bullet in both directions and fades after it passes. Press **M** to alternate center-hole shots, starting from behind toward the camera. **Shift-B** fires through the hole toward you and **Shift-V** fires from the foreground through the hole. These shortcuts enable automatic shots. All three settings are saved separately from Jewel Case. **G** fires immediately, **V** fires from the front and **B** from behind. These shortcuts also enable automatic shots. Enabled motions continue through contact. Shards carry the disc’s motion into the break and retrace their paths during rewind.
 
-This mode sends artist and album names to MusicBrainz for CD matching. It downloads the original Medium image from the Cover Art Archive and caches it locally. Additional discs download on demand. The matching edition can differ from the streaming release. A reflective disc with the front artwork appears while loading or when no disc scan is available.
+Modern Art sends artist and album names to MusicBrainz for CD matching. It downloads the original Medium image from the Cover Art Archive and caches it locally. Additional discs from the same edition download in the background. Press N to switch discs or retry an uncached scan. The matching edition can differ from the streaming release. A reflective disc with the front artwork appears while loading or when no disc scan is available.
 
 ## Back covers
 
-Jewel Case (5) sends the album title and artist to MusicBrainz to find matching CD editions. It checks the [Cover Art Archive](https://musicbrainz.org/doc/Cover_Art_Archive/API) for an original-resolution back scan, saved in the local app cache for reuse across launches. The selected physical edition can differ from the streaming release. Dropped artwork bypasses lookup.
+Modern Art sends the album title and artist to MusicBrainz to find matching CD editions. It checks the [Cover Art Archive](https://musicbrainz.org/doc/Cover_Art_Archive/API) for an original-resolution back scan, saved in the local app cache for reuse across launches. The selected physical edition can differ from the streaming release. Dropped artwork bypasses lookup.
 
 Modern Art applies embedded orientation and checks text direction locally with Apple Vision. If the result is ambiguous it keeps the original orientation. Click Rotate back or press O in Jewel Case to rotate the loaded back clockwise by 90 degrees. Manual corrections are remembered per scan.
 
-The case shows the back scan when available. Otherwise it repeats the front artwork on the back. Automatic shots fire after 7–9 seconds at the current rotation. The case holds that angle through impact and rewind, with the visible artwork on the shards.
+The case repeats the front artwork on the back until a scan is ready. In Rotate, a scan that arrives while the back is visible appears on the next pass. Selecting Back shows the scan as soon as it is ready. Automatic shots fire after 7–9 seconds. In Rotate, the bullet aims ahead while the case keeps turning. The shards inherit the motion and artwork of the side facing the camera at impact. Rewind retraces the turn.
 
 
 Run `swiftc Lyrics.swift BackCover.swift GlassReplay.swift CoverTests.swift -o build/cover-tests && build/cover-tests` to test lookup and rotation.
