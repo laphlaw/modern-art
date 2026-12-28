@@ -9,6 +9,21 @@ import Foundation
             precondition(r>=0.22 && r<0.95)
         }
         print("1,000 CD impacts clear the hub and rim")
+        for rear in [false,true] {
+            disc.restart(behind:rear,disc:true)
+            var offsets=[disc.discOffset]
+            while !disc.finished {
+                let prior=disc.time
+                disc.step(1/60)
+                if prior<disc.clearance && disc.time>prior {
+                    precondition(disc.discOffset>offsets.last!)
+                }
+                offsets.append(disc.discOffset)
+            }
+            precondition(offsets.contains(where:{$0>0}))
+            precondition(offsets.elementsEqual(offsets.reversed()))
+        }
+        print("CD motion through impact and reverse passed")
         let meter = Meter()
         var hits = 0, cracks = 0
         for i in 0..<200 {

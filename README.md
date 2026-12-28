@@ -46,7 +46,7 @@ The top bar shows DEPTH when Vision masks and the filled background are ready an
 
 Press **S** to spin the printed CD at one revolution every eight seconds. Playback pause holds the angle. Press **N** to cycle available scans on a multi-disc edition. Launch directly with `open "Modern Art.app" --args --disc`.
 
-Click Rotate or press **T** to turn the spinning CD around its vertical axis. Click Bullet or press **P** for automatic shots. Both settings are saved separately from Slow Glass. **G** fires immediately, **V** fires from the front and **B** from behind. These shortcuts also enable automatic shots. The disc holds its orientation while the shot plays and rewinds, then resumes spinning.
+Click Rotate or press **T** to turn the spinning CD around its vertical axis. Click Bullet or press **P** for automatic shots. Both settings are saved separately from Slow Glass. **G** fires immediately, **V** fires from the front and **B** from behind. These shortcuts also enable automatic shots. The disc keeps spinning and turning through contact. Shards carry the disc’s motion into the break and retrace their paths during rewind.
 
 This mode sends artist and album names to MusicBrainz for CD matching. It downloads the original Medium image from the Cover Art Archive and caches it locally. Additional discs download on demand. The matching edition can differ from the streaming release. A reflective disc with the front artwork appears while loading or when no disc scan is available.
 

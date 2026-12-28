@@ -277,7 +277,7 @@ float4 glassClip(float3 p,constant float *u){
     float2 scale=float2(2.,-2.)*min(u[0],u[1])/float2(u[0],u[1]);
     float dist=lensZ-p.z;
     // Keep the original projection for Director and straight-on shots.
-    float blend=smoothstep(0.,.36,abs(u[37]));
+    float blend=u[38]>0. ? 1. : smoothstep(0.,.36,abs(u[37]));
     // Apply extra perspective only to travel away from the printed plane.
     // A point on the print must always match the intact case projection.
     float pivot=u[38]>0. ? .5*u[35]-.0045 : .0755;
@@ -358,10 +358,18 @@ float3 shardPosition(Facet facet,device const Pose *frames,constant float *u,thr
     float thickness=u[35];
     float z=facet.localID.z*(thickness/.009);
     path.z+=.0045-.5*thickness;
-    return path+spinGlass(rot,float3(rest-center,z));
+    float3 local=spinGlass(rot,float3(rest-center,z));
+    if(u[38]>0.){
+        // Tangential launch velocity omega x radius at the fragment center.
+        // Preserve the baked impulse, and let detached pieces travel freely.
+        path+=float3(-center.y*u[40],center.x*u[40],center.x*u[41]);
+        local.xy=rotate2(local.xy,u[40]);
+        local.xz=rotate2(local.xz,u[41]);
+    }
+    return path+local;
 }
 float carriedYaw(constant float *u){
-    return .125*(1.-exp(-max(0.,u[23]-u[24])));
+    return u[38]>0. ? 0. : .125*(1.-exp(-max(0.,u[23]-u[24])));
 }
 vertex GlassPoint glassVertex(uint v [[vertex_id]],constant float *u [[buffer(0)]],
     device const Facet *mesh [[buffer(1)]],device const Pose *frames [[buffer(2)]]){
@@ -380,7 +388,8 @@ vertex GlassPoint glassVertex(uint v [[vertex_id]],constant float *u [[buffer(0)
     float3 bevelNormal=normalize(facet.normal.xyz*float3(1.,1.,.009/u[35]));
     g.normal=spinGlass(rot,bevelNormal);
     g.layer=saturate(.5+facet.localID.z/.009);
-    g.normal.xz=rotate2(g.normal.xz,yaw+u[37]);
+    g.normal.xy=rotate2(g.normal.xy,u[40]);
+    g.normal.xz=rotate2(g.normal.xz,yaw+u[37]+u[41]);
     g.view=float3(0,0,camera)-p;
     g.edge=1.-abs(facet.normal.z);
     // A small optical shift across each newly separated pane.

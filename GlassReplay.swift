@@ -18,6 +18,14 @@ struct GlassReplay {
         }
         return SIMD3(target.x+1.72,target.y+0.41,-1.1355)
     }
+    // Time in seconds relative to first contact. Follow normal playback until
+    // the jacket clears the print, then share the slow-motion replay clock.
+    var discOffset: Float {
+        let flight = min(time,clearance) - Self.contact
+        return flight/Self.speed + max(0,time-clearance)*0.32
+    }
+    static let discSpinRate:Float = .pi/4
+    static let discTurnRate:Float = .pi/10
     var projectileTime: Float {
         if time <= Self.contact {return time}
         let fast = min(time,clearance)-Self.contact

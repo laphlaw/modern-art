@@ -16,13 +16,17 @@ vertex DiscPoint discVertex(uint v [[vertex_id]],constant float *u [[buffer(0)]]
     float radius=face<2 ? (outer ? 1.:.125) : (face==2 ? 1.:.125);
     float z=.0045-((face<2 ? face==1 : outer) ? u[35]:0.);
     float2 p=radius*float2(cos(a),sin(a));
-    return DiscPoint{glassClip(glassWorld(float3(p,z),u),u),p,float(face)};
+    float3 moving=float3(rotate2(p,u[40]),z);
+    float pivot=.5*u[35]-.0045;
+    moving.xz=rotate2(moving.xz+float2(0,pivot),u[41])-float2(0,pivot);
+    return DiscPoint{glassClip(glassWorld(moving,u),u),p,float(face)};
 }
 float3 discPrint(float2 p,bool underside,constant float *u,texture2d<float> cover,texture2d<float> label){
     constexpr sampler s(address::clamp_to_edge,filter::linear,mip_filter::linear);
     float r=length(p);
-    float2 q=rotate2(p,-u[12]);
-    float theta=atan2(p.y,p.x)+u[37]*.67;
+    float2 q=rotate2(float2(u[39]>0. ? -p.x:p.x,p.y),-u[12]);
+    float2 litPoint=rotate2(p,u[40]);
+    float theta=atan2(litPoint.y,litPoint.x)+(u[37]+u[41])*.67;
     float3 bg=float3(.034,.037,.043);
     float3 silver=float3(.82,.89,.98);
     float3 spectrum=.54+.46*cos(float3(0.,2.1,4.2)+13.*theta+3.*r);
@@ -39,7 +43,7 @@ float3 discPrint(float2 p,bool underside,constant float *u,texture2d<float> cove
         c=foil*.78+spectral*prism*.86+.04*sin(870.*r);
         c*=1.-.16*smoothstep(.95,.96,r);
     }
-    float stripe=exp(-pow(abs(p.x+.57*p.y+.54)*6.,2.));
+    float stripe=exp(-pow(abs(litPoint.x+.57*litPoint.y+.54)*6.,2.));
     c=c*(.975+.025*cos(theta-.7))+.047*stripe*silver+.024*band*spectrum;
     // Clear polycarbonate rim, mirror band and standard 15 mm spindle hole.
     c=mix(c,foil,smoothstep(.983,.986,r));
@@ -55,7 +59,7 @@ fragment float4 discSurface(DiscPoint g [[stage_in]],constant float *u [[buffer(
                            texture2d<float> cover [[texture(0)]],texture2d<float> label [[texture(1)]]){
     float3 color=discPrint(g.pane,(u[39]>0.)!=(g.side==1.),u,cover,label);
     if(g.side>1.5)color=float3(.46,.53,.59)*(.83+.44*sin(11.*g.pane.y));
-    return float4(color*bulletShadow(g.pane,u),1.);
+    return float4(color*bulletShadow(rotate2(g.pane,u[40]),u),1.);
 }
 fragment float4 discFragments(GlassPoint g [[stage_in]],constant float *u [[buffer(0)]],
                              texture2d<float> cover [[texture(0)]],texture2d<float> label [[texture(1)]]){
@@ -70,5 +74,5 @@ fragment float4 discFragments(GlassPoint g [[stage_in]],constant float *u [[buff
     float3 lit=mix(face,env,.08+.54*fresnel);
     float3 c=mix(face,lit,smoothstep(.0,.18,g.progress));
     c=mix(c,.21*face+.69*env+float3(.12,.15,.18),edge*g.crack);
-    return float4(c*bulletShadow(pane,u),1.);
+    return float4(c*bulletShadow(rotate2(pane,u[40]),u),1.);
 }

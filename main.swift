@@ -68,17 +68,24 @@ final class Canvas: MTKView, MTKViewDelegate {
     private var impactScan: MTLTexture?
     private var impactDisc: MTLTexture?
     private var impactFade:Float=0
+    private var contactSpin:Float=0
+    private var contactTurn:Float=0
+    private var shotTurns=false
     private func lockArtwork(){
         impactScan = mode==4 && cos(angle)<0 ? backCover : nil
         impactDisc = mode==10 ? discTexture : nil
         impactFade = discFade
+        shotTurns = discTurns
+        let flight=GlassReplay.contact/GlassReplay.speed
+        contactSpin=discAngle + flight*GlassReplay.discSpinRate
+        contactTurn=discYaw + (shotTurns ? flight*GlassReplay.discTurnRate : 0)
     }
     func scheduleGlass(behind: Bool? = nil) {
         impactScan = nil
         impactDisc = nil
         replay.schedule(behind:behind,disc:mode==10)
     }
-    // Freeze the visible print and orientation until the reverse pass ends.
+    // Predict the moving surface at contact once so the projectile flies straight.
     func fireGlass(behind: Bool) {
         lockArtwork()
         replay.restart(behind:behind,disc:mode==10)
@@ -86,18 +93,24 @@ final class Canvas: MTKView, MTKViewDelegate {
     func stepGlass(_ dt: Float) {
         guard dt > 0 else {return}
         let bullets=shotsEnabled
-        if bullets && replay.finished {scheduleGlass(); return}
+        if bullets && replay.finished {scheduleGlass()}
         if !bullets || replay.waitRemaining > 0 {
             let elapsed = bullets ? min(dt,replay.waitRemaining) : dt
             if mode==10 {
-                discAngle = (discAngle + elapsed * (.pi/4)).truncatingRemainder(dividingBy:2 * .pi)
-                if discTurns {discYaw = (discYaw + elapsed * (.pi/10)).truncatingRemainder(dividingBy:2 * .pi)}
+                discAngle = (discAngle + elapsed * GlassReplay.discSpinRate).truncatingRemainder(dividingBy:2 * .pi)
+                if discTurns {discYaw = (discYaw + elapsed * GlassReplay.discTurnRate).truncatingRemainder(dividingBy:2 * .pi)}
             } else {
                 angle = (angle + elapsed * (.pi/10)).truncatingRemainder(dividingBy:2 * .pi)
             }
             if bullets && dt >= replay.waitRemaining {lockArtwork()}
         }
-        if bullets {replay.step(dt)}
+        if bullets {
+            replay.step(dt)
+            if mode==10 && replay.waitRemaining==0 {
+                discAngle=contactSpin + replay.discOffset*GlassReplay.discSpinRate
+                discYaw=contactTurn + (shotTurns ? replay.discOffset*GlassReplay.discTurnRate : 0)
+            }
+        }
     }
     func flipGlass(){
         angle = cos(angle) < 0 ? 0 : .pi
@@ -384,7 +397,8 @@ final class Canvas: MTKView, MTKViewDelegate {
         u.append(projectile)
         let behind = shortReplay?.fromBehind ?? replay.fromBehind
         // A back-facing print has its own right-handed local frame.
-        let orientation:Float = mode == 10 ? discYaw : (mode == 4 ? angle : 0)
+        let discShot = mode==10 && discBullets && replay.waitRemaining==0
+        let orientation:Float = mode == 10 ? (discShot ? contactTurn : discYaw) : (mode == 4 ? angle : 0)
         let yaw = atan2(-sin(orientation),cos(orientation))
         let faceYaw = cos(yaw) < 0 ? yaw + (yaw < 0 ? Float.pi : -Float.pi) : yaw
         var launch = shortReplay?.launchVector ?? replay.launchVector
@@ -394,11 +408,14 @@ final class Canvas: MTKView, MTKViewDelegate {
         u.append(faceYaw)
         u.append(mode==10 ? 1:0)
         u.append(cos(yaw)<0 ? 1:0)
-        let discShot = mode==10 && discBullets && replay.waitRemaining==0
+        // The bullet stays in the contact frame. Only the rotating body and
+        // the fragments receive the additional angular displacement.
+        u.append(discShot ? (discAngle-contactSpin)*(cos(yaw)<0 ? -1:1) : 0)
+        u.append(discShot ? contactTurn-discYaw : 0)
         if mode == 10 {
             if discTexture != nil && !discShot {discFade=playbackPaused ? 1 : min(1,discFade+dt*2.5)}
             u[10]=discShot ? impactFade : discFade
-            u[12]=discAngle
+            u[12]=discShot ? contactSpin : discAngle
         }
         if mode == 8 {u[10]=Float(iceView); u[12]=iceTime}
         let world = mode == 9 && cover != nil
