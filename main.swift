@@ -1,5 +1,6 @@
 import Cocoa
 import MetalKit
+import UniformTypeIdentifiers
 
 let resources = Bundle.main.resourceURL!
 final class Canvas: MTKView, MTKViewDelegate {
@@ -56,6 +57,14 @@ final class Canvas: MTKView, MTKViewDelegate {
             scheduleGlass()
         }
     }
+    var discSpins=UserDefaults.standard.object(forKey:"DiscSpins") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(discSpins,forKey:"DiscSpins")
+            // An active shot has already locked the predicted angle at contact.
+            if discBullets && replay.waitRemaining == 0 {scheduleGlass()}
+        }
+    }
+    private var spinRate:Float {discSpins ? GlassReplay.discSpinRate : 0}
     var discTurns=UserDefaults.standard.bool(forKey:"DiscTurns") {
         didSet {
             UserDefaults.standard.set(discTurns,forKey:"DiscTurns")
@@ -64,7 +73,11 @@ final class Canvas: MTKView, MTKViewDelegate {
     }
     var shotsEnabled:Bool {mode == 10 ? discBullets : bullets}
     private var discYaw:Float=0
-    private var angle: Float = 0
+    private(set) var caseView=JewelCaseView(JewelCaseView.Mode(rawValue:UserDefaults.standard.integer(forKey:"JewelCaseView")) ?? .rotate)
+    var caseSpeed=UserDefaults.standard.object(forKey:"JewelCaseSpeed") as? Float ?? 1 {
+        didSet {UserDefaults.standard.set(caseSpeed,forKey:"JewelCaseSpeed")}
+    }
+    private var angle:Float {caseView.angle}
     private var impactScan: MTLTexture?
     private var impactDisc: MTLTexture?
     private var impactFade:Float=0
@@ -77,7 +90,7 @@ final class Canvas: MTKView, MTKViewDelegate {
         impactFade = discFade
         shotTurns = discTurns
         let flight=GlassReplay.contact/GlassReplay.speed
-        contactSpin=discAngle + flight*GlassReplay.discSpinRate
+        contactSpin=discAngle + flight*spinRate
         contactTurn=discYaw + (shotTurns ? flight*GlassReplay.discTurnRate : 0)
     }
     func scheduleGlass(behind: Bool? = nil) {
@@ -97,23 +110,29 @@ final class Canvas: MTKView, MTKViewDelegate {
         if !bullets || replay.waitRemaining > 0 {
             let elapsed = bullets ? min(dt,replay.waitRemaining) : dt
             if mode==10 {
-                discAngle = (discAngle + elapsed * GlassReplay.discSpinRate).truncatingRemainder(dividingBy:2 * .pi)
+                discAngle = (discAngle + elapsed * spinRate).truncatingRemainder(dividingBy:2 * .pi)
                 if discTurns {discYaw = (discYaw + elapsed * GlassReplay.discTurnRate).truncatingRemainder(dividingBy:2 * .pi)}
             } else {
-                angle = (angle + elapsed * (.pi/10)).truncatingRemainder(dividingBy:2 * .pi)
+                caseView.advance(elapsed,speed:caseSpeed)
             }
             if bullets && dt >= replay.waitRemaining {lockArtwork()}
         }
         if bullets {
             replay.step(dt)
             if mode==10 && replay.waitRemaining==0 {
-                discAngle=contactSpin + replay.discOffset*GlassReplay.discSpinRate
+                discAngle=contactSpin + replay.discOffset*spinRate
                 discYaw=contactTurn + (shotTurns ? replay.discOffset*GlassReplay.discTurnRate : 0)
             }
         }
     }
-    func flipGlass(){
-        angle = cos(angle) < 0 ? 0 : .pi
+    func changeCaseView(_ choice:JewelCaseView.Mode? = nil,remember:Bool=true){
+        if let choice {
+            guard caseView.mode != choice else {return}
+            caseView.select(choice)
+        } else {
+            caseView.flip()
+        }
+        if remember {UserDefaults.standard.set(caseView.mode.rawValue,forKey:"JewelCaseView")}
         scheduleGlass(behind:replay.fromBehind)
     }
     var backCover: MTLTexture? {
@@ -619,6 +638,57 @@ final class App:NSObject,NSApplicationDelegate {
     let win = NSWindow(contentRect:NSMakeRect(0,0,1020,720),styleMask:[.resizable,.closable,.miniaturizable,.titled,.fullSizeContentView],backing:.buffered,defer:false)
     let canvas = Canvas(frame:.zero,device:MTLCreateSystemDefaultDevice())
     let lyrics = Lyrics()
+    let artStatus=NSTextField(labelWithString:"")
+    let discogsCredit=NSButton(title:"Data provided by Discogs.",target:nil,action:nil)
+    var activeScan:BackCover? {canvas.mode==4 ? backCovers : canvas.mode==10 ? discScans : nil}
+    @objc func openDiscogs(){
+        if let link=activeScan?.releaseLink {NSWorkspace.shared.open(link)}
+    }
+    func configureDiscogs(){
+        let alert=NSAlert()
+        alert.messageText="Discogs artwork fallback"
+        alert.informativeText="Enter a personal access token from Discogs Settings → Developers. The token stays in memory until you quit. Leave blank to disable Discogs."
+        let input=NSSecureTextField(frame:NSRect(x:0,y:0,width:310,height:24))
+        alert.accessoryView=input
+        alert.addButton(withTitle:"Apply")
+        alert.addButton(withTitle:"Cancel")
+        alert.window.initialFirstResponder=input
+        alert.beginSheetModal(for:win){ [weak self] response in
+            guard let self,response == .alertFirstButtonReturn else {return}
+            let value=input.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
+            guard value.allSatisfy({$0.isASCII && ($0.isLetter || $0.isNumber || $0=="-" || $0=="_")}) else {NSSound.beep();return}
+            for loader in [self.backCovers,self.discScans] {
+                loader.setDiscogsToken(value.isEmpty ? nil:value)
+            }
+            self.refresh()
+        }
+    }
+    func chooseArtwork(){
+        guard let album,let loader=activeScan,!custom else {NSSound.beep();return}
+        let panel=NSOpenPanel()
+        panel.title="Choose "+(canvas.mode==4 ? "back cover":"CD art")+" for "+album.title
+        panel.allowedContentTypes=[.image]
+        panel.beginSheetModal(for:win){ [weak self] response in
+            guard response == .OK,let url=panel.url,let self else {return}
+            do {
+                try loader.setLocal(Data(contentsOf:url),for:album)
+                self.refresh()
+            } catch {self.win.presentError(error)}
+        }
+    }
+    var showArtStatus=true
+    func updateArtStatus(){
+        discogsCredit.isHidden = activeScan?.releaseLink == nil
+        artStatus.isHidden = !canvas.hud || !showArtStatus
+        let front = canvas.cover != nil ? (custom ? "Local file" : "Now Playing") :
+            (previous != nil ? "Load failed" : "Missing")
+        func scan(_ loader:BackCover)->String {
+            if custom {return "Off"}
+            guard let album else {return "No album"}
+            return loader.label(for:album)
+        }
+        artStatus.stringValue="Front  \(front)    ·    Back  \(scan(backCovers))    ·    CD  \(scan(discScans))"
+    }
     let backCovers=BackCover()
     let discScans=BackCover(disc:true)
     private let discQueue=DispatchQueue(label:"ModernArt.disc",qos:.userInitiated)
@@ -642,11 +712,15 @@ final class App:NSObject,NSApplicationDelegate {
         status.stringValue="SPINNING CD   /   "+state+(canvas.playbackPaused ? "    PAUSED":"")
     }
     let backPrint=BackPrint()
+    let speedSlider=NSSlider(value:1,minValue:0.25,maxValue:4,target:nil,action:nil)
+    let speedLabel=NSTextField(labelWithString:"")
+    let caseSelector=NSSegmentedControl(labels:["Rotate","Front","Back"],trackingMode:.selectOne,target:nil,action:nil)
     let rotateBackButton=NSButton(title:"Rotate back ↻",target:nil,action:nil)
     var album:CoverAlbum?
     let caption = Caption()
     let controls = PlaybackBar(frame:.zero)
     private let commands=DispatchQueue(label:"ModernArt.playback")
+    let spinButton=NSButton(title:"Spin on",target:nil,action:nil)
     let turnButton=NSButton(title:"Rotate off",target:nil,action:nil)
     let bulletButton = NSButton(title:"Bullet off",target:nil,action:nil)
     let lyricsButton = NSButton(title:"Lyrics on",target:nil,action:nil)
@@ -670,7 +744,21 @@ final class App:NSObject,NSApplicationDelegate {
         title.font = .systemFont(ofSize:29,weight:.semibold)
         artist.font = .systemFont(ofSize:15); artist.textColor = .lightGray
         status.font = .monospacedSystemFont(ofSize:12,weight:.medium)
-        modes.addItems(withTitles:["1   Orbit","2   Kaleidoscope","3   Liquid","4   Living cover","5   Slow glass","6   Infinite zoom","7   Director","8   Slow burn","9   Kid A","0   Living Worlds","S   Spinning CD"])
+        artStatus.font = .monospacedSystemFont(ofSize:11,weight:.medium)
+        artStatus.textColor = .white
+        artStatus.drawsBackground=true
+        artStatus.backgroundColor = .black.withAlphaComponent(0.65)
+        artStatus.toolTip="A • Toggle status   U • Choose local artwork   Shift-U • Clear override   K • Discogs token"
+        discogsCredit.target=self
+        discogsCredit.action=#selector(openDiscogs)
+        discogsCredit.bezelStyle = .inline
+        discogsCredit.controlSize = .small
+        artStatus.lineBreakMode = .byTruncatingMiddle
+        artStatus.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
+        backCovers.onState = { [weak self] in self?.updateArtStatus() }
+        discScans.onState = { [weak self] in self?.updateArtStatus() }
+        updateArtStatus()
+        modes.addItems(withTitles:["1   Orbit","2   Kaleidoscope","3   Liquid","4   Living cover","5   Jewel Case","6   Infinite zoom","7   Director","8   Slow burn","9   Kid A","0   Living Worlds","S   Spinning CD"])
         modes.target = self; modes.action = #selector(change); modes.selectItem(at:6)
         canvas.mode = 6
         canvas.demoDirector = CommandLine.arguments.contains("--demo")
@@ -678,6 +766,18 @@ final class App:NSObject,NSApplicationDelegate {
         modes.toolTip = "D previews all seven Director sections. Enable beat sync for live analysis. Press H to hide controls and F for full screen."
         button.target = self; button.action = #selector(toggle)
         lyricsButton.title=lyrics.enabled ? "Lyrics on":"Lyrics off"
+        speedSlider.target=self
+        speedSlider.action=#selector(changeCaseSpeed)
+        speedSlider.isContinuous=true
+        speedSlider.numberOfTickMarks=16
+        speedSlider.allowsTickMarkValuesOnly=true
+        speedSlider.floatValue=canvas.caseSpeed
+        speedSlider.toolTip="Jewel Case rotation speed. 1× is one turn every 20 seconds."
+        speedLabel.font = .monospacedDigitSystemFont(ofSize:12,weight:.medium)
+        updateSpeedLabel()
+        caseSelector.target=self
+        caseSelector.action=#selector(selectCaseView)
+        caseSelector.toolTip="Rotate continuously or hold the front or back in view. X flips sides."
         rotateBackButton.target=self
         rotateBackButton.action=#selector(rotateBack)
         rotateBackButton.toolTip="O • Rotate the back scan clockwise and remember this correction"
@@ -686,8 +786,10 @@ final class App:NSObject,NSApplicationDelegate {
             self.canvas.backCover=image.flatMap {try? MTKTextureLoader(device:gpu).newTexture(cgImage:$0,options:[.SRGB:false,.generateMipmaps:true])}
             self.updateBulletButton()
         }
+        spinButton.target=self; spinButton.action=#selector(toggleSpin)
+        spinButton.toolTip="I • Spin the disc around its center"
         turnButton.target=self; turnButton.action=#selector(toggleTurn)
-        turnButton.toolTip="T • Turn the spinning disc in 3D"
+        turnButton.toolTip="T • Turn the disc around its vertical axis"
         bulletButton.target=self; bulletButton.action=#selector(toggleBullet)
         bulletButton.toolTip="P • Toggle automatic bullet and shatter"
         lyricsButton.target=self; lyricsButton.action=#selector(toggleLyrics)
@@ -703,12 +805,15 @@ final class App:NSObject,NSApplicationDelegate {
                 catch {NSLog("Playback command failed: %@",error.localizedDescription)}
             }
         }
+        _ = Timer.scheduledTimer(withTimeInterval:60,repeats:true) { [weak self] _ in
+            if self?.activeScan?.needsRefresh==true {self?.refresh()}
+        }
         _ = Timer.scheduledTimer(withTimeInterval:0.05,repeats:true) { [weak self] _ in
             guard let self else {return}
             self.lyrics.tick()
             self.controls.tick(self.lyrics.playback)
         }
-        for item in [caption,title,artist,status,modes,button,lyricsButton,bulletButton,turnButton,rotateBackButton,controls] as [NSView] {
+        for item in [caption,title,artist,status,artStatus,discogsCredit,modes,button,lyricsButton,bulletButton,spinButton,turnButton,caseSelector,speedSlider,speedLabel,rotateBackButton,controls] as [NSView] {
             item.translatesAutoresizingMaskIntoConstraints = false; canvas.addSubview(item)
         }
         for item in [title,artist] {
@@ -732,14 +837,28 @@ final class App:NSObject,NSApplicationDelegate {
             controls.bottomAnchor.constraint(equalTo:canvas.bottomAnchor,constant:-16),
             artist.bottomAnchor.constraint(equalTo:controls.topAnchor,constant:-10),
             title.bottomAnchor.constraint(equalTo:artist.topAnchor,constant:-4),
+            spinButton.trailingAnchor.constraint(equalTo:turnButton.leadingAnchor,constant:-6),
+            spinButton.centerYAnchor.constraint(equalTo:turnButton.centerYAnchor),
             turnButton.trailingAnchor.constraint(equalTo:bulletButton.leadingAnchor,constant:-6),
             turnButton.centerYAnchor.constraint(equalTo:bulletButton.centerYAnchor),
-            rotateBackButton.trailingAnchor.constraint(equalTo:bulletButton.leadingAnchor,constant:-6),
+            speedSlider.trailingAnchor.constraint(equalTo:bulletButton.trailingAnchor),
+            speedSlider.bottomAnchor.constraint(equalTo:bulletButton.topAnchor,constant:-8),
+            speedSlider.widthAnchor.constraint(equalToConstant:160),
+            speedLabel.trailingAnchor.constraint(equalTo:speedSlider.leadingAnchor,constant:-8),
+            speedLabel.centerYAnchor.constraint(equalTo:speedSlider.centerYAnchor),
+            caseSelector.trailingAnchor.constraint(equalTo:bulletButton.leadingAnchor,constant:-6),
+            caseSelector.centerYAnchor.constraint(equalTo:bulletButton.centerYAnchor),
+            rotateBackButton.trailingAnchor.constraint(equalTo:caseSelector.leadingAnchor,constant:-6),
             rotateBackButton.centerYAnchor.constraint(equalTo:bulletButton.centerYAnchor),
             bulletButton.trailingAnchor.constraint(equalTo:modes.trailingAnchor),
             bulletButton.bottomAnchor.constraint(equalTo:modes.topAnchor,constant:-8),
             modes.trailingAnchor.constraint(equalTo:canvas.trailingAnchor,constant:-32),
             modes.bottomAnchor.constraint(equalTo:controls.topAnchor,constant:-18),
+            discogsCredit.centerXAnchor.constraint(equalTo:status.centerXAnchor),
+            discogsCredit.topAnchor.constraint(equalTo:artStatus.bottomAnchor,constant:4),
+            artStatus.widthAnchor.constraint(lessThanOrEqualTo:canvas.widthAnchor,constant:-32),
+            artStatus.centerXAnchor.constraint(equalTo:status.centerXAnchor),
+            artStatus.topAnchor.constraint(equalTo:status.bottomAnchor,constant:8),
             status.centerXAnchor.constraint(equalTo:canvas.centerXAnchor),
             status.topAnchor.constraint(equalTo:canvas.topAnchor,constant:34),
             button.trailingAnchor.constraint(equalTo:modes.trailingAnchor),
@@ -749,6 +868,14 @@ final class App:NSObject,NSApplicationDelegate {
             self.canvas.load(data); self.custom = self.canvas.cover != nil; self.refresh()
         }
         NSEvent.addLocalMonitorForEvents(matching:.keyDown){ [self] event in
+            if let sheet=win.attachedSheet {
+                if event.modifierFlags.contains(.command),event.charactersIgnoringModifiers=="v",
+                   let editor=sheet.firstResponder as? NSTextView {
+                    editor.paste(nil)
+                    return nil
+                }
+                return event
+            }
             let key = event.charactersIgnoringModifiers ?? ""
             if event.modifierFlags.contains(.command) {
                 if key=="q" || key=="w" { NSApp.terminate(nil); return nil }
@@ -775,15 +902,24 @@ final class App:NSObject,NSApplicationDelegate {
                     canvas.director = Director()
                 } else {canvas.director = canvas.transportBackup; refresh()}
             case "f": win.toggleFullScreen(nil)
-            case "x" where canvas.mode == 4: canvas.flipGlass()
+            case "x" where canvas.mode == 4: canvas.changeCaseView(); updateBulletButton()
             case "o" where canvas.mode == 4: rotateBack()
+            case "i" where canvas.mode==10: toggleSpin()
             case "t" where canvas.mode==10: toggleTurn()
             case "p" where canvas.mode == 4 || canvas.mode==10: toggleBullet()
+            case "k": configureDiscogs()
+            case "U" where event.modifierFlags.contains(.shift):
+                if let album,let loader=activeScan,!custom {
+                    do {try loader.setLocal(nil,for:album); refresh()} catch {win.presentError(error)}
+                }
+            case "u": chooseArtwork()
+            case "a": showArtStatus.toggle(); updateArtStatus()
             case "l": toggleLyrics()
             case "h"," ":
                 canvas.hud.toggle()
                 canvas.subviews.filter{$0 !== caption}.forEach{$0.isHidden = !canvas.hud}
                 updateBulletButton()
+                updateArtStatus()
             case "r":
                 if previewOnly {
                     previewOnly=false
@@ -798,7 +934,10 @@ final class App:NSObject,NSApplicationDelegate {
             return nil
         }
         if CommandLine.arguments.contains("--glass") {modes.selectItem(at:4); change()}
-        if CommandLine.arguments.contains("--show-back") && canvas.mode == 4 {canvas.flipGlass()}
+        if CommandLine.arguments.contains("--show-back") && canvas.mode == 4 && cos(canvas.caseView.angle)>=0 {
+            canvas.changeCaseView(remember:false)
+            updateBulletButton()
+        }
         win.center(); win.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps:true)
         if CommandLine.arguments.contains("--disc") {modes.selectItem(at:10); change()}
         if CommandLine.arguments.contains("--world") {modes.selectItem(at:9); change()}
@@ -823,11 +962,30 @@ final class App:NSObject,NSApplicationDelegate {
     func updateBulletButton(){
         bulletButton.isHidden = !canvas.hud || (canvas.mode != 4 && canvas.mode != 10)
         turnButton.isHidden = !canvas.hud || canvas.mode != 10
+        spinButton.isHidden = turnButton.isHidden
+        spinButton.title = canvas.discSpins ? "Spin on" : "Spin off"
         turnButton.title = canvas.discTurns ? "Rotate on" : "Rotate off"
-        rotateBackButton.isHidden = bulletButton.isHidden || canvas.mode != 4 || !backPrint.ready
+        caseSelector.isHidden = !canvas.hud || canvas.mode != 4
+        speedSlider.isHidden = caseSelector.isHidden || canvas.caseView.mode != .rotate
+        speedLabel.isHidden = speedSlider.isHidden
+        caseSelector.selectedSegment=canvas.caseView.mode.rawValue
+        rotateBackButton.isHidden = caseSelector.isHidden || !backPrint.ready
         bulletButton.title = canvas.shotsEnabled ? "Bullet on" : "Bullet off"
     }
+    @objc func selectCaseView(){
+        guard let choice=JewelCaseView.Mode(rawValue:caseSelector.selectedSegment) else {return}
+        canvas.changeCaseView(choice)
+        updateBulletButton()
+    }
+    func updateSpeedLabel(){
+        speedLabel.stringValue=String(format:"Speed %.2f×",canvas.caseSpeed)
+    }
+    @objc func changeCaseSpeed(){
+        canvas.caseSpeed=speedSlider.floatValue
+        updateSpeedLabel()
+    }
     @objc func rotateBack(){backPrint.rotate()}
+    @objc func toggleSpin(){canvas.discSpins.toggle(); updateBulletButton()}
     @objc func toggleTurn(){canvas.discTurns.toggle(); refresh()}
     @objc func toggleBullet(){
         if canvas.mode==10 {canvas.discBullets.toggle()} else {canvas.bullets.toggle()}
@@ -848,6 +1006,7 @@ final class App:NSObject,NSApplicationDelegate {
             self?.backPrint.load(data)
         }
         discScans.select(canvas.mode == 10 && !custom ? album:nil) { [weak self] in self?.loadDisc($0) }
+        updateArtStatus()
         if canvas.mode == 10 {discStatus(); return}
         if canvas.mode == 9 {
             let state = canvas.cover == nil ? "DROP ART" : canvas.worldReady ? "3D" : canvas.depthFinished && canvas.relief == nil ? "FLAT" : "BUILDING"

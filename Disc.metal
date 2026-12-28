@@ -1,4 +1,4 @@
-// Spinning CD uses the same view, depth and fracture coordinates as Slow Glass.
+// Spinning CD uses the same view, depth and fracture coordinates as Jewel Case.
 fragment float4 discPlayer(float4 pos [[position]],constant float *u [[buffer(0)]],
                           texture2d<float> cover [[texture(0)]]){
     float2 size=float2(u[0],u[1]);

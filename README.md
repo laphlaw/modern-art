@@ -25,7 +25,7 @@ Use H or Space to hide controls, F for full screen and the number keys to switch
 2. Kaleidoscope
 3. Liquid — sustained midrange increases the melt
 4. Living cover — foreground drift, warm light and highlight flicker
-5. Slow glass — the 3D case rotates once every 20 seconds with a flat insert. Click the Bullet button or press P to enable or disable automatic shots. The default is off and Modern Art remembers the setting. G, V and B enable shots and fire immediately. Playback pause freezes motion.
+5. Jewel Case — choose Rotate for adjustable rotation, or hold the Front or Back in view. Click the Bullet button or press P to enable or disable automatic shots. The default is off and Modern Art remembers the setting. G, V and B enable shots and fire immediately. Playback pause freezes motion.
 6. Infinite zoom — continuous recursive zoom through two locally generated extensions
 7. Director — enable beat sync for section estimates. Press D for a silent 42-second tour of all seven looks and D again to return. With no active player and sync off, the tour starts automatically.
 8. Slow burn — press 8 to follow the current song from ignition to a charred disc. Seeking and pausing update the burn even when lyrics are off. Without position or duration, 8 restarts a 72-second preview loop. The jewel case rests on [Asphalt 02 from Poly Haven](https://polyhaven.com/a/asphalt_02) (CC0, bundled locally). The case and CD burn together. A narrow strip of reflective foil appears behind the melting lid. The hot plastic bubbles and buckles, leaving a warped, charred disc in the case ash at the end of the song. Pausing playback freezes the effect. Launch directly with `open "Modern Art.app" --args --burn`.
@@ -42,19 +42,33 @@ The top bar shows DEPTH when Vision masks and the filled background are ready an
 
 [Apple’s Depth Anything Small FP16](https://huggingface.co/apple/coreml-depth-anything-small) runs on a local background queue when Living Worlds needs a new cover. Its relative depth map drives a 224 × 224 Metal mesh. The original model package is in `model/DepthAnythingSmallF16.mlpackage`. Recompile with `xcrun coremlcompiler compile model/DepthAnythingSmallF16.mlpackage model`. The model is licensed under Apache 2.0. The build includes the license and model credit.
 
+## Artwork status
+
+Press **A** to hide or show the artwork line below the main status. Front shows whether the artwork came from Now Playing or a local file. Back and CD show the last lookup for the current album. Open Jewel Case for the back cover or Spinning CD for the disc. Idle means no completed lookup. Downloaded means the named provider returned a valid image, while Cached means the app reused a scan. Not found means no matching scan was found. If a request fails, the line shows the reason and a countdown until the next attempt. Searching and Downloading show when the request resumes. Failed means retries ran out.
+
+### Artwork sources
+
+For the playing album, **U** imports a local back in Jewel Case or a local disc in Spinning CD. **Shift-U** removes the active override. Imported copies live in `~/Library/Application Support/Modern Art/Artwork`. The original file stays untouched.
+
+Both modes check local overrides and cached scans first. If MusicBrainz or the Cover Art Archive is busy or lacks a match, Modern Art sends the artist and album to [TheAudioDB](https://www.theaudiodb.com/free_music_api) and checks its dedicated back or CD field. The app only requests secondary discs from the matching archive edition. The debug line preserves the provider name on cache hits.
+
+For personal, noncommercial use, press **K** and enter a [Discogs personal access token](https://www.discogs.com/settings/developers) to enable an additional fallback for this session. Apply a blank field to disconnect. Discogs receives the artist and album only when earlier sources cannot supply the image. The app estimates the image type from the proportions and circular edge of secondary images, so a match can be wrong. Click the Discogs credit to see the release. Discogs images are excluded from the persistent artwork cache.
+
+This application uses Discogs’ API but is not affiliated with, sponsored or endorsed by Discogs. ‘Discogs’ is a trademark of Zink Media, LLC.
+
 ## Spinning CD
 
-Press **S** to spin the printed CD at one revolution every eight seconds. Playback pause holds the angle. Press **N** to cycle available scans on a multi-disc edition. Launch directly with `open "Modern Art.app" --args --disc`.
+Press **S** to open Spinning CD. **Spin** (**I**) toggles the disc’s eight-second spin around its center. **Rotate** (**T**) toggles the turn around its vertical axis. Use either motion, both, or neither. Pausing playback freezes both. Press **N** to cycle available scans on a multi-disc edition. Launch directly with `open "Modern Art.app" --args --disc`.
 
-Click Rotate or press **T** to turn the spinning CD around its vertical axis. Click Bullet or press **P** for automatic shots. Both settings are saved separately from Slow Glass. **G** fires immediately, **V** fires from the front and **B** from behind. These shortcuts also enable automatic shots. The disc keeps spinning and turning through contact. Shards carry the disc’s motion into the break and retrace their paths during rewind.
+Click Bullet or press **P** for automatic shots. All three settings are saved separately from Jewel Case. **G** fires immediately, **V** fires from the front and **B** from behind. These shortcuts also enable automatic shots. Enabled motions continue through contact. Shards carry the disc’s motion into the break and retrace their paths during rewind.
 
 This mode sends artist and album names to MusicBrainz for CD matching. It downloads the original Medium image from the Cover Art Archive and caches it locally. Additional discs download on demand. The matching edition can differ from the streaming release. A reflective disc with the front artwork appears while loading or when no disc scan is available.
 
 ## Back covers
 
-Slow Glass (5) sends the album title and artist to MusicBrainz to find matching CD editions. It checks the [Cover Art Archive](https://musicbrainz.org/doc/Cover_Art_Archive/API) for an original-resolution back scan, saved in the local app cache for reuse across launches. The selected physical edition can differ from the streaming release. Dropped artwork bypasses lookup.
+Jewel Case (5) sends the album title and artist to MusicBrainz to find matching CD editions. It checks the [Cover Art Archive](https://musicbrainz.org/doc/Cover_Art_Archive/API) for an original-resolution back scan, saved in the local app cache for reuse across launches. The selected physical edition can differ from the streaming release. Dropped artwork bypasses lookup.
 
-Modern Art applies embedded orientation and checks text direction locally with Apple Vision. If the result is ambiguous it keeps the original orientation. Click Rotate back or press O in Slow Glass to rotate the loaded back clockwise by 90 degrees. Manual corrections are remembered per scan.
+Modern Art applies embedded orientation and checks text direction locally with Apple Vision. If the result is ambiguous it keeps the original orientation. Click Rotate back or press O in Jewel Case to rotate the loaded back clockwise by 90 degrees. Manual corrections are remembered per scan.
 
 The case shows the back scan when available. Otherwise it repeats the front artwork on the back. Automatic shots fire after 7–9 seconds at the current rotation. The case holds that angle through impact and rewind, with the visible artwork on the shards.
 
@@ -77,8 +91,8 @@ Install Xcode, CMake and Git LFS. After cloning, run `git submodule update --ini
 
 The Now Playing helper is [ungive/mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) at 9e9dcbe4f05e322a35e818c256b3e960c3a74f28. It relies on a private macOS framework and may break after system updates. The [LaMa Core ML model](https://huggingface.co/grj-models/lama-coreml/tree/843e74d03f23115141a84db365289ae8f9034c2f) is stored under model. See the accompanying model card and licenses.
 
-## Slow glass
+## Jewel Case
 
-Press 5 for Slow Glass. Press X to flip between the front and back, including while paused. Flipping during a shot resets the shot. G alternates the firing direction, V fires from the front, and B fires from behind the cover toward the lens. Automatic replays alternate directions as well. The intact jewel case has a square insert, ribbed spine and a reflective rim around a 3D shell. At impact the surface transfers to the fracture mesh. The standalone sequence opens with a 0.28-second approach (with refracting smoke rings on front shots and a widening smoke trail on rear shots) and a slowdown only after the entire bullet clears the pane, followed by an impact wave, a stationary view from the firing angle as the fragments drift, then an exact reversal of the animation timestamps including the bullet, smoke and 2,400 tiny chips. Every new cycle selects a fresh target, remaps the Blender fracture fan and varies the shard paths, including close passes by the camera. Director keeps the fast approach and shortens the shatter for breakdowns. The texture comes from the current cover. Metal approximates studio reflections, refraction and depth of field in real time.
+Press 5 for Jewel Case. Use **Rotate**, **Front**, or **Back** beside Bullet. In Rotate, drag **Speed** from 0.25× to 4×. The default 1× turns once every 20 seconds. The app remembers the view and speed. Press **X** to flip sides, including while paused. In Rotate the case keeps turning after a flip. In Front or Back the new side stays fixed. Flipping during a shot resets the shot. G alternates the firing direction, V fires from the front, and B fires from behind the cover toward the lens. Automatic replays alternate directions as well. The intact jewel case has a square insert, ribbed spine and a reflective rim around a 3D shell. At impact the surface transfers to the fracture mesh. The standalone sequence opens with a 0.28-second approach (with refracting smoke rings on front shots and a widening smoke trail on rear shots) and a slowdown only after the entire bullet clears the pane, followed by an impact wave, a stationary view from the firing angle as the fragments drift, then an exact reversal of the animation timestamps including the bullet, smoke and 2,400 tiny chips. Every new cycle selects a fresh target, remaps the Blender fracture fan and varies the shard paths, including close passes by the camera. Director keeps the fast approach and shortens the shatter for breakdowns. The texture comes from the current cover. Metal approximates studio reflections, refraction and depth of field in real time.
 
 The included script generates the editable scene at Glass/Impact.blend. The wireframe objects are convex collision proxies for the jagged child meshes. Blender uses Bullet physics for the launch. The app interpolates the exported poses and applies its own camera and material. To regenerate the scene and motion data from the project directory, run `blender -b --factory-startup --python-exit-code 1 -P Glass/bake.py` followed by `bash build.sh`. This replaces Glass/Impact.blend and Glass/Glass.bin. Save any manual scene edits separately.

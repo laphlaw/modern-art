@@ -120,3 +120,25 @@ struct CoverTurn {
         return initial+(2*Float.pi-initial)*travel/(2*Float.pi)
     }
 }
+
+struct JewelCaseView {
+    enum Mode:Int {case rotate, front, back}
+    private(set) var mode:Mode
+    private(set) var angle:Float
+    init(_ mode:Mode){
+        self.mode=mode
+        angle = mode == .back ? .pi : 0
+    }
+    mutating func select(_ choice:Mode){
+        mode=choice
+        if choice != .rotate {angle = choice == .back ? .pi : 0}
+    }
+    mutating func advance(_ elapsed:Float,speed:Float=1){
+        guard mode == .rotate else {return}
+        angle = (angle + elapsed * speed * (.pi/10)).truncatingRemainder(dividingBy:2 * .pi)
+    }
+    mutating func flip(){
+        angle = cos(angle) < 0 ? 0 : .pi
+        if mode != .rotate {mode = angle == 0 ? .front : .back}
+    }
+}
