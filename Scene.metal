@@ -467,13 +467,29 @@ float vaporNoise(float2 p){
 }
 // A train of expanding air vortices. Work in the plane of the projected
 // shot so every ring follows the same diagonal as the randomized strike.
+// Anchor the shared projectile lens to the projected strike point on
+// either object, independent of the perspective used for the rotating shell.
+float4 projectileClip(float3 pos,float3 strike,constant float *u){
+    float3 center=glassWorld(strike,u);
+    float dist=lensZ-pos.z;
+    // Compress depth beyond the strike so receding shots clear the frame.
+    float ratio=dist/(lensZ-center.z);
+    float w=glassClip(center,u).w*(ratio>1. ? 1.+.25*(1.-exp(-4.*(ratio-1.))) : ratio);
+    float2 scale=float2(2.,-2.)*min(u[0],u[1])/float2(u[0],u[1]);
+    return float4(pos.xy*scale*glassScale(u[37]),w*(1.-.11/max(.01,dist)),w);
+}
+float2 projectileScreen(float3 local,float3 strike,constant float *u){
+    float4 clip=projectileClip(glassWorld(local,u),strike,u);
+    return clip.xy/max(.001,clip.w)*float2(.5,-.5)*float2(u[0],u[1])/min(u[0],u[1]);
+}
 float3 wake(texture2d<float> src,float3 color,float2 uv,float2 size,float time,float projectile,float impact,float2 strike,uint seed,constant float *u){
     float3 v=float3(u[31],u[32],u[33])/impact;
-    float3 base=float3(strike,.0045)-normalize(v)*.24;
+    float3 origin=float3(strike,.0045);
+    float3 base=origin-normalize(v)*.24;
     float3 tail=base+v*(projectile-impact);
-    float2 end=glassScreen(float3(strike,.0045),u);
-    float2 rear=glassScreen(tail,u);
-    float2 axis=normalize(end-glassScreen(base,u)+float2(.000001,0));
+    float2 end=projectileScreen(origin,origin,u);
+    float2 rear=projectileScreen(tail,origin,u);
+    float2 axis=normalize(end-projectileScreen(base,origin,u)+float2(.000001,0));
     float2 normal=float2(-axis.y,axis.x);
     float2 point=(uv-.5)*size/min(size.x,size.y);
     float x=dot(end-point,axis), y=dot(point-end,normal);
@@ -1002,20 +1018,6 @@ struct Projectile {
 float3 projectileOrigin(constant float *u){
     return float3(strikePoint(u),.0045-u[35]*(u[43]>0. ? .5 : u[30]));
 }
-float4 projectileClip(float3 pos,float3 strike,constant float *u){
-    float4 clip=glassClip(pos,u);
-    if(u[38]>0.){
-        float3 center=glassWorld(strike,u);
-        float dist=lensZ-pos.z;
-        // Retain lens perspective on the near side. Behind the disc,
-        // compress depth so the receding bullet clears the silhouette
-        // and continues out of frame instead of vanishing at the horizon.
-        float ratio=dist/(lensZ-center.z);
-        float w=glassClip(center,u).w*(ratio>1. ? 1.+.25*(1.-exp(-4.*(ratio-1.))) : ratio);
-        clip.zw=float2(w*(1.-.11/max(.01,dist)),w);
-    }
-    return clip;
-}
 vertex Projectile bulletVertex(uint index [[vertex_id]], constant float *u [[buffer(0)]]) {
     const float2 profile[17]={
         float2(0,0),float2(.002,.009),float2(.007,.016),float2(.016,.024),
@@ -1206,7 +1208,11 @@ vertex RearVapor rearVaporVertex(uint index [[vertex_id]],constant float *u [[bu
     float travel=length(flight);
     bool rear=u[30]>0.;
     float station=(float(i)+.62*a)/84.;
-    float z=(rear ? .02+.98*station : station-1.)*travel;
+    // A rear pass is visible before contact too. Include the jacket and
+    // a short wake at launch, then let the disc depth mask hide the middle.
+    bool rearPass=rear && u[43]>0.;
+    float start=rearPass ? -1.25 : (rear ? .02 : -1.);
+    float z=(start+station*(rear && !rearPass ? .98 : 1.))*travel;
     float passed=(z+.24)*u[24]/travel;
     float now=u[29]-u[24];
     float age=(now-passed)/12.5;
@@ -1228,8 +1234,8 @@ vertex RearVapor rearVaporVertex(uint index [[vertex_id]],constant float *u [[bu
     RearVapor o;
     o.position=projectileClip(center+float3(offset*radius,0.),base,u);
     o.local=corner;o.seed=a*59.;o.age=t;o.ring=ring?1.:0.;
-    o.alpha=smoothstep(0.,.025,age)*(1.-smoothstep(.18,1.02,t))*smoothstep(.22,.68,dist);
-    if(!rear) o.alpha*=1.45;
+    o.alpha=smoothstep(0.,u[43]>0. ? .010 : .025,age)*(1.-smoothstep(.18,1.02,t))*smoothstep(.22,.68,dist);
+    if(!rear || (rearPass && z<0.)) o.alpha*=1.45;
     if(o.alpha<.001) o.position=float4(2.,2.,2.,1.);
     return o;
 }

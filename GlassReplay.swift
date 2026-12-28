@@ -72,7 +72,7 @@ struct GlassReplay {
     // Let smoke dissipate after the bullet has left the frame.
     static let rearWakeDuration:Float=1.85
     var rearWakeVisible:Bool {
-        guard fromBehind,time>=Self.contact else {return false}
+        guard fromBehind,throughHole ? time>0 : time>=Self.contact else {return false}
         return time-Self.contact < Self.rearWakeDuration * (throughHole ? Self.speed : 1)
     }
     var projectileTime: Float {

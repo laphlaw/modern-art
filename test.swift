@@ -59,7 +59,7 @@ import Foundation
                 elapsed+=1/60
                 disc.step(1/60)
                 precondition(disc.projectileTime==disc.time && elapsed<3.1)
-                if !rear || disc.time<GlassReplay.contact {precondition(!disc.rearWakeVisible)}
+                if disc.time<GlassReplay.contact {precondition(disc.rearWakeVisible==rear)}
                 if rear && disc.time>GlassReplay.contact+3.98 && disc.rearWakeVisible {lingering=true}
                 precondition(abs(disc.discOffset-(disc.time-GlassReplay.contact)/GlassReplay.speed)<0.0001)
             }
@@ -73,6 +73,7 @@ import Foundation
                 if prior<disc.clearance && disc.time>prior {
                     precondition(disc.discOffset>offsets.last!)
                 }
+                if disc.time<GlassReplay.contact {precondition(!disc.rearWakeVisible)}
                 wake.append(disc.rearWakeVisible)
                 offsets.append(disc.discOffset)
             }

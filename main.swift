@@ -515,13 +515,13 @@ final class Canvas: MTKView, MTKViewDelegate {
             }
         }
         let outgoingWake=discShot && !behind && shot>0 && (throughHole || shot<impact+6.5)
-        if outgoingWake || (glassMode && shot >= impact && (shortReplay ?? replay).rearWakeVisible) {
+        if outgoingWake || (glassMode && shot > 0 && (shortReplay ?? replay).rearWakeVisible) {
             encoder.setRenderPipelineState(rearVapor)
             encoder.setDepthStencilState(sparkDepth)
             encoder.setVertexBytes(&u,length:u.count*4,index:0)
-            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:(outgoingWake ? 336 : 84)*6)
+            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:(outgoingWake ? 336 : (throughHole ? 189 : 84))*6)
         }
-        if glassMode && shot > 0 && (!behind || throughHole || shot >= impact) && (mode==10 || projectile < impact+(behind ? 3.98:7.5)) {
+        if glassMode && shot > 0 && (!behind || throughHole || shot >= impact) && (mode==10 || behind || projectile < impact+7.5) {
             encoder.setRenderPipelineState(bullet)
             encoder.setDepthStencilState(depth)
             encoder.setVertexBytes(&u,length:u.count*4,index:0)
