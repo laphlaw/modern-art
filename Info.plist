@@ -1,0 +1,8 @@
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>Modern Art</string>
+<key>CFBundleIdentifier</key><string>local.prism.albumart</string>
+<key>CFBundleExecutable</key><string>Modern Art</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>NSAudioCaptureUsageDescription</key><string>Modern Art measures bass pulses in your Mac’s output to animate album art. No audio is saved or sent anywhere.</string>
+</dict></plist>

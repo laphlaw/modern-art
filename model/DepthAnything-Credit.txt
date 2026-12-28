@@ -1,0 +1,6 @@
+Depth Anything: Unleashing the Power of Large-Scale Unlabeled Data
+Lihe Yang, Bingyi Kang, Zilong Huang, Xiaogang Xu, Jiashi Feng and Hengshuang Zhao
+https://arxiv.org/abs/2401.10891
+Core ML conversion by Apple, DepthAnythingSmallF16.mlpackage
+https://huggingface.co/apple/coreml-depth-anything-small/tree/8771831b9c88bd61071fd81feb9331b593152532
+Compiled locally with coremlcompiler. Apache License 2.0, see DepthAnything-LICENSE.
