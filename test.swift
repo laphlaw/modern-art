@@ -1,6 +1,14 @@
 import Foundation
 @main struct Test {
     static func main(){
+        var disc=GlassReplay()
+        for _ in 0..<1000 {
+            disc.schedule(disc:true)
+            let p=disc.target
+            let r=sqrt(p.x*p.x+p.y*p.y)
+            precondition(r>=0.22 && r<0.95)
+        }
+        print("1,000 CD impacts clear the hub and rim")
         let meter = Meter()
         var hits = 0, cracks = 0
         for i in 0..<200 {

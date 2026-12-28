@@ -49,26 +49,53 @@ final class Canvas: MTKView, MTKViewDelegate {
             scheduleGlass()
         }
     }
+    var discBullets=UserDefaults.standard.bool(forKey:"DiscBullets") {
+        didSet {
+            guard oldValue != discBullets else {return}
+            UserDefaults.standard.set(discBullets,forKey:"DiscBullets")
+            scheduleGlass()
+        }
+    }
+    var discTurns=UserDefaults.standard.bool(forKey:"DiscTurns") {
+        didSet {
+            UserDefaults.standard.set(discTurns,forKey:"DiscTurns")
+            if !discTurns {discYaw=0; scheduleGlass()}
+        }
+    }
+    var shotsEnabled:Bool {mode == 10 ? discBullets : bullets}
+    private var discYaw:Float=0
     private var angle: Float = 0
     private var impactScan: MTLTexture?
+    private var impactDisc: MTLTexture?
+    private var impactFade:Float=0
+    private func lockArtwork(){
+        impactScan = mode==4 && cos(angle)<0 ? backCover : nil
+        impactDisc = mode==10 ? discTexture : nil
+        impactFade = discFade
+    }
     func scheduleGlass(behind: Bool? = nil) {
         impactScan = nil
-        replay.schedule(behind:behind)
+        impactDisc = nil
+        replay.schedule(behind:behind,disc:mode==10)
     }
     // Freeze the visible print and orientation until the reverse pass ends.
     func fireGlass(behind: Bool) {
-        impactScan = cos(angle) < 0 ? backCover : nil
-        replay.restart(behind:behind)
+        lockArtwork()
+        replay.restart(behind:behind,disc:mode==10)
     }
     func stepGlass(_ dt: Float) {
         guard dt > 0 else {return}
+        let bullets=shotsEnabled
         if bullets && replay.finished {scheduleGlass(); return}
         if !bullets || replay.waitRemaining > 0 {
             let elapsed = bullets ? min(dt,replay.waitRemaining) : dt
-            angle = (angle + elapsed * (.pi/10)).truncatingRemainder(dividingBy:2 * .pi)
-            if bullets && dt >= replay.waitRemaining {
-                impactScan = cos(angle) < 0 ? backCover : nil
+            if mode==10 {
+                discAngle = (discAngle + elapsed * (.pi/4)).truncatingRemainder(dividingBy:2 * .pi)
+                if discTurns {discYaw = (discYaw + elapsed * (.pi/10)).truncatingRemainder(dividingBy:2 * .pi)}
+            } else {
+                angle = (angle + elapsed * (.pi/10)).truncatingRemainder(dividingBy:2 * .pi)
             }
+            if bullets && dt >= replay.waitRemaining {lockArtwork()}
         }
         if bullets {replay.step(dt)}
     }
@@ -90,6 +117,8 @@ final class Canvas: MTKView, MTKViewDelegate {
     var blank: MTLTexture!
     var iceSkyPipeline: MTLRenderPipelineState!
     var iceTerrain: MTLRenderPipelineState!
+    var discBody: MTLRenderPipelineState!
+    var discShards: MTLRenderPipelineState!
     var discPipeline: MTLRenderPipelineState!
     var discTexture: MTLTexture? {didSet {discFade=0}}
     var discAngle: Float = 0
@@ -143,6 +172,13 @@ final class Canvas: MTKView, MTKViewDelegate {
         pipeline = try gpu.makeRenderPipelineState(descriptor:descriptor)
         descriptor.fragmentFunction = lib.makeFunction(name:"discPlayer")
         discPipeline = try gpu.makeRenderPipelineState(descriptor:descriptor)
+        descriptor.vertexFunction=lib.makeFunction(name:"discVertex")
+        descriptor.fragmentFunction=lib.makeFunction(name:"discSurface")
+        discBody=try gpu.makeRenderPipelineState(descriptor:descriptor)
+        descriptor.vertexFunction=lib.makeFunction(name:"glassVertex")
+        descriptor.fragmentFunction=lib.makeFunction(name:"discFragments")
+        discShards=try gpu.makeRenderPipelineState(descriptor:descriptor)
+        descriptor.vertexFunction=lib.makeFunction(name:"plane")
         descriptor.fragmentFunction = lib.makeFunction(name:"worldBackground")
         worldBackground = try gpu.makeRenderPipelineState(descriptor:descriptor)
         descriptor.vertexFunction = lib.makeFunction(name:"worldVertex")
@@ -272,7 +308,7 @@ final class Canvas: MTKView, MTKViewDelegate {
     func draw(in view:MTKView) {
         guard let pass = currentRenderPassDescriptor, let image = currentDrawable,
               let cmd = queue.makeCommandBuffer() else {return}
-        let renderLens = mode == 4 || mode == 6 || mode == 7
+        let renderLens = mode == 4 || mode == 6 || mode == 7 || mode == 10
         if renderLens {
             if lens?.width != image.texture.width || lens?.height != image.texture.height {
                 let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:colorPixelFormat,width:image.texture.width,height:image.texture.height,mipmapped:false)
@@ -293,7 +329,6 @@ final class Canvas: MTKView, MTKViewDelegate {
         if !frozen {
             clock += dt
             if mode == 8 {iceTime += dt}
-            if mode == 10 {discAngle = (discAngle + dt * (.pi/4)).truncatingRemainder(dividingBy:2 * .pi)}
             if mode == 7 {burnTime += dt}
             let pulse = exp(-clock.truncatingRemainder(dividingBy:0.61)*10)
             let levels:SIMD4<Float> = demo ? SIMD4(pulse,0.5+0.4*sin(clock*2),0.4+0.4*sin(clock*17),pulse) : (sync ? live : .zero)
@@ -318,12 +353,12 @@ final class Canvas: MTKView, MTKViewDelegate {
             if breakdown && !inBreakdown {shortReplay = GlassReplay(behind:Bool.random())}
             inBreakdown = breakdown
             if mode != 6 || shortReplay?.finished == true {shortReplay = nil}
-            if mode == 4 { stepGlass(dt) }
+            if mode == 4 || mode == 10 { stepGlass(dt) }
             let cutSpeed:Float = shortReplay.map { $0.time < $0.clearance ? 1 : 3.3 } ?? 1
             shortReplay?.step(dt*cutSpeed,once:true)
         }
-        let glassMode = mode == 4 || (mode == 6 && shortReplay != nil)
-        let shot = shortReplay?.time ?? (mode == 4 ? (bullets ? replay.time : 0) : -1)
+        let glassMode = mode == 4 || mode == 10 || (mode == 6 && shortReplay != nil)
+        let shot = shortReplay?.time ?? (glassMode ? (shotsEnabled ? replay.time : 0) : -1)
         let target = shortReplay?.target ?? replay.target
         u[18] = 0
         if mode == 7 {
@@ -345,20 +380,24 @@ final class Canvas: MTKView, MTKViewDelegate {
         u += [shot-3.23,Float(shardCount),Float(frameCount),shot,3.5,Float(vertexCount),target.x,target.y]
         u.append(Float(shortReplay?.seed ?? replay.seed))
         let impact = GlassReplay.contact
-        let projectile = shortReplay?.projectileTime ?? (bullets ? replay.projectileTime : 0)
+        let projectile = shortReplay?.projectileTime ?? (shotsEnabled ? replay.projectileTime : 0)
         u.append(projectile)
         let behind = shortReplay?.fromBehind ?? replay.fromBehind
         // A back-facing print has its own right-handed local frame.
-        let yaw: Float = mode == 4 ? atan2(-sin(angle),cos(angle)) : 0
+        let orientation:Float = mode == 10 ? discYaw : (mode == 4 ? angle : 0)
+        let yaw = atan2(-sin(orientation),cos(orientation))
         let faceYaw = cos(yaw) < 0 ? yaw + (yaw < 0 ? Float.pi : -Float.pi) : yaw
         var launch = shortReplay?.launchVector ?? replay.launchVector
         if !behind && faceYaw < -0.25 {launch.x -= 3.44}
         u += [behind ? 1:0,launch.x,launch.y,launch.z,mode == 4 ? replay.idlePhase : 0,GlassReplay.shardDepth]
         u.append(inShot && impactScan != nil ? 1:0)
         u.append(faceYaw)
+        u.append(mode==10 ? 1:0)
+        u.append(cos(yaw)<0 ? 1:0)
+        let discShot = mode==10 && discBullets && replay.waitRemaining==0
         if mode == 10 {
-            if discTexture != nil {discFade=playbackPaused ? 1 : min(1,discFade+dt*2.5)}
-            u[10]=discFade
+            if discTexture != nil && !discShot {discFade=playbackPaused ? 1 : min(1,discFade+dt*2.5)}
+            u[10]=discShot ? impactFade : discFade
             u[12]=discAngle
         }
         if mode == 8 {u[10]=Float(iceView); u[12]=iceTime}
@@ -372,7 +411,7 @@ final class Canvas: MTKView, MTKViewDelegate {
         encoder.setRenderPipelineState(mode == 10 ? discPipeline : (world ? worldBackground : (mode == 8 ? iceSkyPipeline : pipeline)))
         encoder.setFragmentTexture(cover ?? blank,index:0)
         for i in maps.indices {encoder.setFragmentTexture(maps[i] ?? blank,index:i+1)}
-        if mode == 10 {encoder.setFragmentTexture(discTexture ?? blank,index:1)}
+        if mode == 10 {encoder.setFragmentTexture((discShot ? impactDisc : discTexture) ?? blank,index:1)}
         encoder.setFragmentBytes(&u,length:u.count*4,index:0)
         encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)
         if world {
@@ -393,14 +432,19 @@ final class Canvas: MTKView, MTKViewDelegate {
             encoder.setVertexTexture(cover ?? blank,index:0)
             encoder.drawPrimitives(type:.point,vertexStart:0,vertexCount:160*160)
         }
-        if mode == 7 || (glassMode && shot < impact) {
+        if mode == 10 && shot < impact {
+            encoder.setRenderPipelineState(discBody)
+            encoder.setDepthStencilState(depth)
+            encoder.setVertexBytes(&u,length:u.count*4,index:0)
+            encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:256*4*6)
+        } else if mode == 7 || (glassMode && shot < impact) {
             encoder.setRenderPipelineState(caseShell)
             encoder.setFragmentTexture(scan ?? blank,index:1)
             encoder.setDepthStencilState(depth)
             encoder.setVertexBytes(&u,length:u.count*4,index:0)
             encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:36)
         } else if glassMode {
-            encoder.setRenderPipelineState(glass)
+            encoder.setRenderPipelineState(mode == 10 ? discShards : glass)
             if inShot,let impactScan {encoder.setFragmentTexture(impactScan,index:0)}
             encoder.setDepthStencilState(depth)
             encoder.setVertexBytes(&u,length:u.count*4,index:0)
@@ -586,6 +630,7 @@ final class App:NSObject,NSApplicationDelegate {
     let caption = Caption()
     let controls = PlaybackBar(frame:.zero)
     private let commands=DispatchQueue(label:"ModernArt.playback")
+    let turnButton=NSButton(title:"Rotate off",target:nil,action:nil)
     let bulletButton = NSButton(title:"Bullet off",target:nil,action:nil)
     let lyricsButton = NSButton(title:"Lyrics on",target:nil,action:nil)
     let title = NSTextField(labelWithString:"Modern Art")
@@ -624,6 +669,8 @@ final class App:NSObject,NSApplicationDelegate {
             self.canvas.backCover=image.flatMap {try? MTKTextureLoader(device:gpu).newTexture(cgImage:$0,options:[.SRGB:false,.generateMipmaps:true])}
             self.updateBulletButton()
         }
+        turnButton.target=self; turnButton.action=#selector(toggleTurn)
+        turnButton.toolTip="T • Turn the spinning disc in 3D"
         bulletButton.target=self; bulletButton.action=#selector(toggleBullet)
         bulletButton.toolTip="P • Toggle automatic bullet and shatter"
         lyricsButton.target=self; lyricsButton.action=#selector(toggleLyrics)
@@ -644,7 +691,7 @@ final class App:NSObject,NSApplicationDelegate {
             self.lyrics.tick()
             self.controls.tick(self.lyrics.playback)
         }
-        for item in [caption,title,artist,status,modes,button,lyricsButton,bulletButton,rotateBackButton,controls] as [NSView] {
+        for item in [caption,title,artist,status,modes,button,lyricsButton,bulletButton,turnButton,rotateBackButton,controls] as [NSView] {
             item.translatesAutoresizingMaskIntoConstraints = false; canvas.addSubview(item)
         }
         for item in [title,artist] {
@@ -668,6 +715,8 @@ final class App:NSObject,NSApplicationDelegate {
             controls.bottomAnchor.constraint(equalTo:canvas.bottomAnchor,constant:-16),
             artist.bottomAnchor.constraint(equalTo:controls.topAnchor,constant:-10),
             title.bottomAnchor.constraint(equalTo:artist.topAnchor,constant:-4),
+            turnButton.trailingAnchor.constraint(equalTo:bulletButton.leadingAnchor,constant:-6),
+            turnButton.centerYAnchor.constraint(equalTo:bulletButton.centerYAnchor),
             rotateBackButton.trailingAnchor.constraint(equalTo:bulletButton.leadingAnchor,constant:-6),
             rotateBackButton.centerYAnchor.constraint(equalTo:bulletButton.centerYAnchor),
             bulletButton.trailingAnchor.constraint(equalTo:modes.trailingAnchor),
@@ -696,9 +745,11 @@ final class App:NSObject,NSApplicationDelegate {
             case "c" where canvas.mode == 8:
                 canvas.iceView = (canvas.iceView+1)%5
                 refresh()
-            case "b": canvas.bullets=true; modes.selectItem(at:4); change(); canvas.fireGlass(behind:true)
-            case "v": canvas.bullets=true; modes.selectItem(at:4); change(); canvas.fireGlass(behind:false)
-            case "g": canvas.bullets=true; modes.selectItem(at:4); change(); canvas.fireGlass(behind:canvas.replay.fromBehind)
+            case "b","v","g":
+                if canvas.mode==10 {canvas.discBullets=true}
+                else {canvas.bullets=true; modes.selectItem(at:4); change()}
+                canvas.fireGlass(behind:key=="g" ? canvas.replay.fromBehind : key=="b")
+                refresh()
             case "d":
                 modes.selectItem(at:6); canvas.mode = 6
                 canvas.demoDirector.toggle()
@@ -709,7 +760,8 @@ final class App:NSObject,NSApplicationDelegate {
             case "f": win.toggleFullScreen(nil)
             case "x" where canvas.mode == 4: canvas.flipGlass()
             case "o" where canvas.mode == 4: rotateBack()
-            case "p" where canvas.mode == 4: toggleBullet()
+            case "t" where canvas.mode==10: toggleTurn()
+            case "p" where canvas.mode == 4 || canvas.mode==10: toggleBullet()
             case "l": toggleLyrics()
             case "h"," ":
                 canvas.hud.toggle()
@@ -752,12 +804,18 @@ final class App:NSObject,NSApplicationDelegate {
     }
     @objc func change(){if canvas.demoDirector {canvas.director = canvas.transportBackup;canvas.demoDirector = false}; canvas.mode = modes.indexOfSelectedItem; canvas.burnTime = 0; canvas.iceTime = 0; canvas.iceView = 0; canvas.worldTime = 0; canvas.scheduleGlass(); canvas.shortReplay = nil; canvas.inBreakdown = false; canvas.phase = 0; refresh()}
     func updateBulletButton(){
-        bulletButton.isHidden = !canvas.hud || canvas.mode != 4
-        rotateBackButton.isHidden = bulletButton.isHidden || !backPrint.ready
-        bulletButton.title = canvas.bullets ? "Bullet on" : "Bullet off"
+        bulletButton.isHidden = !canvas.hud || (canvas.mode != 4 && canvas.mode != 10)
+        turnButton.isHidden = !canvas.hud || canvas.mode != 10
+        turnButton.title = canvas.discTurns ? "Rotate on" : "Rotate off"
+        rotateBackButton.isHidden = bulletButton.isHidden || canvas.mode != 4 || !backPrint.ready
+        bulletButton.title = canvas.shotsEnabled ? "Bullet on" : "Bullet off"
     }
     @objc func rotateBack(){backPrint.rotate()}
-    @objc func toggleBullet(){canvas.bullets.toggle(); refresh()}
+    @objc func toggleTurn(){canvas.discTurns.toggle(); refresh()}
+    @objc func toggleBullet(){
+        if canvas.mode==10 {canvas.discBullets.toggle()} else {canvas.bullets.toggle()}
+        refresh()
+    }
     @objc func toggleLyrics(){lyrics.toggle()}
     @objc func toggle(){
         if canvas.demoDirector {change()}

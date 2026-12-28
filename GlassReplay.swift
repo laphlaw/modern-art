@@ -38,19 +38,19 @@ struct GlassReplay {
     var idlePhase: Float {
         waitRemaining > 0 ? 1-waitRemaining/waitDuration : 0
     }
-    mutating func schedule(behind:Bool? = nil) {
-        restart(behind:behind)
+    mutating func schedule(behind:Bool? = nil,disc:Bool = false) {
+        restart(behind:behind,disc:disc)
         waitDuration = Float.random(in:7...9)
         waitRemaining = waitDuration
     }
     private(set) var finished = false
     init(behind: Bool = false) { restart(behind:behind) }
-    mutating func restart(behind: Bool? = nil) {
+    mutating func restart(behind: Bool? = nil,disc:Bool = false) {
         fromBehind = behind ?? !fromBehind
         var next:SIMD2<Float>
         repeat {
             next = SIMD2(Float.random(in:-0.54...0.54),Float.random(in:-0.52...0.52))
-        } while abs(next.x-target.x)+abs(next.y-target.y)<0.34
+        } while abs(next.x-target.x)+abs(next.y-target.y)<0.34 || (disc && next.x*next.x+next.y*next.y < 0.22*0.22)
         target = next
         seed = (seed + Int.random(in:1...0xffffff)) & 0xffffff
         samples.removeAll(keepingCapacity:true)

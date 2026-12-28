@@ -265,7 +265,8 @@ constant float focalLength=1.066;
 // The baked fracture and all effects use coordinates relative to the
 // visible panel. Rotate them around the center of the thick case.
 float3 glassWorld(float3 p,constant float *u){
-    p.xz=rotate2(p.xz+float2(0,.0755),u[37])-float2(0,.0755);
+    float offset=u[38]>0. ? .5*u[35]-.0045 : .0755;
+    p.xz=rotate2(p.xz+float2(0,offset),u[37])-float2(0,offset);
     return p;
 }
 float glassScale(float yaw){
@@ -279,7 +280,8 @@ float4 glassClip(float3 p,constant float *u){
     float blend=smoothstep(0.,.36,abs(u[37]));
     // Apply extra perspective only to travel away from the printed plane.
     // A point on the print must always match the intact case projection.
-    float offset=rotate2(p.xz+float2(0,.0755),-u[37]).y-.080;
+    float pivot=u[38]>0. ? .5*u[35]-.0045 : .0755;
+    float offset=rotate2(p.xz+float2(0,pivot),-u[37]).y-pivot-.0045;
     float w=1.-.095*(p.z-.0045)-(1.-blend)*(1./(lensZ-.0045)-.095)*offset;
     return float4(p.xy*scale*glassScale(u[37]),(1.-.11/max(.01,dist))*w,w);
 }
@@ -1049,6 +1051,7 @@ vertex ChipPoint chipVertex(uint index [[vertex_id]],constant float *u [[buffer(
     float release=motion;
     float fade=smoothstep(.01,.12,motion);
     float2 uv=.5+.5*moveImpact(parent.origin.xy+parent.localID.xy,u);
+    if(u[38]>0. && !spray && (length(uv-.5)>.5 || length(uv-.5)<.0625))fade=0.;
     if(spray){
         pos=float3(strikePoint(u),.008);
         uv=.5+.5*pos.xy;
