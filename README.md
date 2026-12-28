@@ -75,7 +75,7 @@ Modern Art applies embedded orientation and checks text direction locally with A
 The case repeats the front artwork on the back until a scan is ready. In Rotate, a scan that arrives while the back is visible appears on the next pass. Selecting Back shows the scan as soon as it is ready. Automatic shots fire after 7–9 seconds. In Rotate, the bullet aims ahead while the case keeps turning. The shards inherit the motion and artwork of the side facing the camera at impact. Rewind retraces the turn.
 
 
-Run `swiftc Lyrics.swift BackCover.swift GlassReplay.swift CoverTests.swift -o build/cover-tests && build/cover-tests` to test lookup and rotation.
+Run `bash test.sh` to test artwork lookup and rotation.
 
 ## Synced lyrics
 
@@ -87,9 +87,28 @@ The player must report a title, artist and playback position. Captions follow pa
 
 ## Local development
 
-Run `swiftc Lyrics.swift LyricsTests.swift -o build/lyricTests && build/lyricTests` after building to test lyric timing and matching with a simulated LRCLIB response.
+Install Xcode, CMake and Git LFS. After cloning, run `git submodule update --init` and `git lfs pull`.
 
-Install Xcode, CMake and Git LFS. After cloning, run `git submodule update --init` and `git lfs pull`, then `bash build.sh`. The build compiles missing Core ML models. Rebuild the local Core ML model if needed with `xcrun coremlcompiler compile model/LaMa.mlpackage model`. Run `swiftc Audio.swift Director.swift GlassReplay.swift test.swift -o build/test && build/test` to test the meter.
+- `bash build.sh` builds and signs `Modern Art.app` and compiles any missing Core ML models.
+- `bash test.sh` checks audio, replay timing, artwork, lyrics and camera perspective. The camera test renders offscreen and skips when Metal is unavailable.
+- `open "Modern Art.app" --args --glass` launches Jewel Case. Use `--disc` for Spinning CD.
+
+### Project layout
+
+| Directory | Contents |
+| --- | --- |
+| `Sources/App` | App startup, window layout, shortcuts, playback events and artwork coordination |
+| `Sources/Views` | Lyrics, artwork indicators and playback controls |
+| `Sources/Rendering` | Canvas, frame rendering, Metal setup, visualization modes and replay timing |
+| `Sources/Artwork` | Artwork providers, orientation, depth maps and layer generation |
+| `Sources/Playback` | Audio analysis and lyrics lookup |
+| `Shaders` | Metal effects compiled together in the order defined by `ShaderSource.swift` |
+| `Resources` | Info.plist, textures and credits |
+| `Tests` | Standalone Swift test suites |
+| `Glass`, `model`, `adapter` | Blender fracture data, Core ML packages and the Now Playing submodule |
+| `build`, `Previews` | Local build products and preview exports ignored by Git |
+
+The build collects Swift files one directory below `Sources`. Add new shader files to `ShaderSource.swift` and new test suites to `test.sh`. Keep the IDs in `Visualization.swift` aligned with Metal when adding modes. To rebuild LaMa manually, run `xcrun coremlcompiler compile model/LaMa.mlpackage model`.
 
 The Now Playing helper is [ungive/mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) at 9e9dcbe4f05e322a35e818c256b3e960c3a74f28. It relies on a private macOS framework and may break after system updates. The [LaMa Core ML model](https://huggingface.co/grj-models/lama-coreml/tree/843e74d03f23115141a84db365289ae8f9034c2f) is stored under model. See the accompanying model card and licenses.
 
