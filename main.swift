@@ -90,6 +90,10 @@ final class Canvas: MTKView, MTKViewDelegate {
     var blank: MTLTexture!
     var iceSkyPipeline: MTLRenderPipelineState!
     var iceTerrain: MTLRenderPipelineState!
+    var discPipeline: MTLRenderPipelineState!
+    var discTexture: MTLTexture? {didSet {discFade=0}}
+    var discAngle: Float = 0
+    var discFade: Float = 0
     var worldBackground: MTLRenderPipelineState!
     var worldTerrain: MTLRenderPipelineState!
     var worldTime: Float = 0
@@ -128,6 +132,7 @@ final class Canvas: MTKView, MTKViewDelegate {
         let source = try String(contentsOf: resources.appendingPathComponent("Scene.metal"),encoding:.utf8)
             + "\n" + String(contentsOf: resources.appendingPathComponent("KidA.metal"),encoding:.utf8)
             + "\n" + String(contentsOf: resources.appendingPathComponent("World.metal"),encoding:.utf8)
+            + "\n" + String(contentsOf: resources.appendingPathComponent("Disc.metal"),encoding:.utf8)
         let lib = try gpu.makeLibrary(source:source,options:nil)
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.vertexFunction = lib.makeFunction(name:"plane")
@@ -136,6 +141,8 @@ final class Canvas: MTKView, MTKViewDelegate {
         descriptor.depthAttachmentPixelFormat = depthStencilPixelFormat
         descriptor.colorAttachments[0].pixelFormat = colorPixelFormat
         pipeline = try gpu.makeRenderPipelineState(descriptor:descriptor)
+        descriptor.fragmentFunction = lib.makeFunction(name:"discPlayer")
+        discPipeline = try gpu.makeRenderPipelineState(descriptor:descriptor)
         descriptor.fragmentFunction = lib.makeFunction(name:"worldBackground")
         worldBackground = try gpu.makeRenderPipelineState(descriptor:descriptor)
         descriptor.vertexFunction = lib.makeFunction(name:"worldVertex")
@@ -286,6 +293,7 @@ final class Canvas: MTKView, MTKViewDelegate {
         if !frozen {
             clock += dt
             if mode == 8 {iceTime += dt}
+            if mode == 10 {discAngle = (discAngle + dt * (.pi/4)).truncatingRemainder(dividingBy:2 * .pi)}
             if mode == 7 {burnTime += dt}
             let pulse = exp(-clock.truncatingRemainder(dividingBy:0.61)*10)
             let levels:SIMD4<Float> = demo ? SIMD4(pulse,0.5+0.4*sin(clock*2),0.4+0.4*sin(clock*17),pulse) : (sync ? live : .zero)
@@ -348,6 +356,11 @@ final class Canvas: MTKView, MTKViewDelegate {
         u += [behind ? 1:0,launch.x,launch.y,launch.z,mode == 4 ? replay.idlePhase : 0,GlassReplay.shardDepth]
         u.append(inShot && impactScan != nil ? 1:0)
         u.append(faceYaw)
+        if mode == 10 {
+            if discTexture != nil {discFade=playbackPaused ? 1 : min(1,discFade+dt*2.5)}
+            u[10]=discFade
+            u[12]=discAngle
+        }
         if mode == 8 {u[10]=Float(iceView); u[12]=iceTime}
         let world = mode == 9 && cover != nil
         if world {
@@ -356,9 +369,10 @@ final class Canvas: MTKView, MTKViewDelegate {
             u[12]=worldTime
         }
         guard let encoder = cmd.makeRenderCommandEncoder(descriptor:pass) else {return}
-        encoder.setRenderPipelineState(world ? worldBackground : (mode == 8 ? iceSkyPipeline : pipeline))
+        encoder.setRenderPipelineState(mode == 10 ? discPipeline : (world ? worldBackground : (mode == 8 ? iceSkyPipeline : pipeline)))
         encoder.setFragmentTexture(cover ?? blank,index:0)
         for i in maps.indices {encoder.setFragmentTexture(maps[i] ?? blank,index:i+1)}
+        if mode == 10 {encoder.setFragmentTexture(discTexture ?? blank,index:1)}
         encoder.setFragmentBytes(&u,length:u.count*4,index:0)
         encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)
         if world {
@@ -545,6 +559,27 @@ final class App:NSObject,NSApplicationDelegate {
     let canvas = Canvas(frame:.zero,device:MTLCreateSystemDefaultDevice())
     let lyrics = Lyrics()
     let backCovers=BackCover()
+    let discScans=BackCover(disc:true)
+    private let discQueue=DispatchQueue(label:"ModernArt.disc",qos:.userInitiated)
+    private var discRevision=0
+    func loadDisc(_ data:Data?) {
+        discRevision+=1
+        let token=discRevision
+        guard let data,let gpu=canvas.device else {canvas.discTexture=nil;return}
+        discQueue.async { [weak self] in
+            let texture=try? MTKTextureLoader(device:gpu).newTexture(data:data,options:[.SRGB:false,.generateMipmaps:true])
+            DispatchQueue.main.async {
+                guard let self,self.discRevision==token else {return}
+                self.canvas.discTexture=texture
+                self.discStatus()
+            }
+        }
+    }
+    func discStatus(){
+        guard canvas.mode==10 else {return}
+        let state=canvas.discTexture == nil ? "REFLECTIVE" : discScans.discs.count>1 ? "N  NEXT DISC" : "CD SCAN"
+        status.stringValue="SPINNING CD   /   "+state+(canvas.playbackPaused ? "    PAUSED":"")
+    }
     let backPrint=BackPrint()
     let rotateBackButton=NSButton(title:"Rotate back ↻",target:nil,action:nil)
     var album:CoverAlbum?
@@ -573,7 +608,7 @@ final class App:NSObject,NSApplicationDelegate {
         title.font = .systemFont(ofSize:29,weight:.semibold)
         artist.font = .systemFont(ofSize:15); artist.textColor = .lightGray
         status.font = .monospacedSystemFont(ofSize:12,weight:.medium)
-        modes.addItems(withTitles:["1   Orbit","2   Kaleidoscope","3   Liquid","4   Living cover","5   Slow glass","6   Infinite zoom","7   Director","8   Slow burn","9   Kid A","0   Living Worlds"])
+        modes.addItems(withTitles:["1   Orbit","2   Kaleidoscope","3   Liquid","4   Living cover","5   Slow glass","6   Infinite zoom","7   Director","8   Slow burn","9   Kid A","0   Living Worlds","S   Spinning CD"])
         modes.target = self; modes.action = #selector(change); modes.selectItem(at:6)
         canvas.mode = 6
         canvas.demoDirector = CommandLine.arguments.contains("--demo")
@@ -655,6 +690,8 @@ final class App:NSObject,NSApplicationDelegate {
             }
             switch key {
             case "1","2","3","4","5","6","7","8","9": modes.selectItem(at:Int(key)!-1); change()
+            case "s": modes.selectItem(at:10); change()
+            case "n" where canvas.mode==10: discScans.nextDisc { [weak self] in self?.loadDisc($0) }
             case "0": modes.selectItem(at:9); change()
             case "c" where canvas.mode == 8:
                 canvas.iceView = (canvas.iceView+1)%5
@@ -694,6 +731,7 @@ final class App:NSObject,NSApplicationDelegate {
         if CommandLine.arguments.contains("--glass") {modes.selectItem(at:4); change()}
         if CommandLine.arguments.contains("--show-back") && canvas.mode == 4 {canvas.flipGlass()}
         win.center(); win.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps:true)
+        if CommandLine.arguments.contains("--disc") {modes.selectItem(at:10); change()}
         if CommandLine.arguments.contains("--world") {modes.selectItem(at:9); change()}
         if CommandLine.arguments.contains("--kid-a") {modes.selectItem(at:8); change()}
         if CommandLine.arguments.contains("--burn") {modes.selectItem(at:7); change()}
@@ -734,6 +772,8 @@ final class App:NSObject,NSApplicationDelegate {
         backCovers.select(canvas.mode == 4 && !custom && canvas.cover != nil ? album:nil) { [weak self] data in
             self?.backPrint.load(data)
         }
+        discScans.select(canvas.mode == 10 && !custom ? album:nil) { [weak self] in self?.loadDisc($0) }
+        if canvas.mode == 10 {discStatus(); return}
         if canvas.mode == 9 {
             let state = canvas.cover == nil ? "DROP ART" : canvas.worldReady ? "3D" : canvas.depthFinished && canvas.relief == nil ? "FLAT" : "BUILDING"
             status.stringValue = "LIVING WORLDS   /   "+state+(canvas.playbackPaused ? "    PAUSED":"")

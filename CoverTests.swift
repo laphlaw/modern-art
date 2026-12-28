@@ -16,9 +16,19 @@ final class CoverFixture:URLProtocol {
                 ["id":id,"title":"Evening","artist-credit":[["artist":["name":"Test Artist"]]],"media":[["format":"CD"]]] as [String:Any]
             }
             data=try! JSONSerialization.data(withJSONObject:["releases":releases])
+        } else if url.path=="/release/"+Self.second {
+            let base="https://coverartarchive.org/release/"+Self.second
+            let images:[[String:Any]]=[
+                ["image":base+"/front.jpg","types":["Front"]],
+                ["image":base+"/extra.jpg","types":["Medium"],"comment":"Bonus CD"],
+                ["image":base+"/main.jpg","types":["Medium"],"thumbnails":["1200":base+"/small.jpg"]]
+            ]
+            data=try! JSONSerialization.data(withJSONObject:["images":images])
+        } else if url.path.hasSuffix("/main.jpg") || url.path.hasSuffix("/extra.jpg") {
+            data=Self.image
         } else if url.path.contains(Self.first){status=404}
         else {
-            precondition(url.absoluteString=="https://coverartarchive.org/release/\(Self.second)/back-1200")
+            precondition(url.absoluteString=="https://coverartarchive.org/release/\(Self.second)/back")
             data=CoverFixture.image
         }
         let response=HTTPURLResponse(url:url,statusCode:status,httpVersion:nil,headerFields:nil)!
@@ -62,6 +72,17 @@ final class CoverFixture:URLProtocol {
         precondition(result==nil)
         reopened.select(query){result=$0}
         precondition(result==CoverFixture.image)
+        let discs=BackCover(disc:true,session:URLSession(configuration:config),directory:folder)
+        var loaded=0
+        discs.select(query){if $0 != nil {loaded+=1}}
+        try await Task.sleep(nanoseconds:1_500_000_000)
+        precondition(loaded==1 && discs.discs.map{$0.lastPathComponent}==["main.jpg","extra.jpg"])
+        discs.nextDisc {if $0 != nil {loaded+=1}}
+        try await Task.sleep(nanoseconds:650_000_000)
+        precondition(loaded==2)
+        discs.nextDisc {if $0 != nil {loaded+=1}}
+        precondition(loaded==3)
+        print("Original disc selection, bonus switching and cache passed")
         print("Cover lookup, missing scan, cache, cancellation and rotation tests passed")
     }
 }

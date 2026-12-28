@@ -42,9 +42,15 @@ The top bar shows DEPTH when Vision masks and the filled background are ready an
 
 [Apple’s Depth Anything Small FP16](https://huggingface.co/apple/coreml-depth-anything-small) runs on a local background queue when Living Worlds needs a new cover. Its relative depth map drives a 224 × 224 Metal mesh. The original model package is in `model/DepthAnythingSmallF16.mlpackage`. Recompile with `xcrun coremlcompiler compile model/DepthAnythingSmallF16.mlpackage model`. The model is licensed under Apache 2.0. The build includes the license and model credit.
 
+## Spinning CD
+
+Press **S** to spin the printed CD at one revolution every eight seconds. Playback pause holds the angle. Press **N** to cycle available scans on a multi-disc edition. Launch directly with `open "Modern Art.app" --args --disc`.
+
+This mode sends artist and album names to MusicBrainz for CD matching. It downloads the original Medium image from the Cover Art Archive and caches it locally. Additional discs download on demand. The matching edition can differ from the streaming release. A reflective disc with the front artwork appears while loading or when no disc scan is available.
+
 ## Back covers
 
-Slow Glass (5) sends the album title and artist to MusicBrainz to find matching CD editions. It checks the [Cover Art Archive](https://musicbrainz.org/doc/Cover_Art_Archive/API) for a back scan, saved in the local app cache for reuse across launches. The selected physical edition can differ from the streaming release. Dropped artwork bypasses lookup.
+Slow Glass (5) sends the album title and artist to MusicBrainz to find matching CD editions. It checks the [Cover Art Archive](https://musicbrainz.org/doc/Cover_Art_Archive/API) for an original-resolution back scan, saved in the local app cache for reuse across launches. The selected physical edition can differ from the streaming release. Dropped artwork bypasses lookup.
 
 Modern Art applies embedded orientation and checks text direction locally with Apple Vision. If the result is ambiguous it keeps the original orientation. Click Rotate back or press O in Slow Glass to rotate the loaded back clockwise by 90 degrees. Manual corrections are remembered per scan.
 
