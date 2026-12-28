@@ -959,7 +959,8 @@ fragment float4 lensPass(float4 pos [[position]],constant float *u [[buffer(0)]]
     float3 sum=src.read(uint2(pos.xy)).rgb;
     float z=depth.read(uint2(pos.xy));
     float impactTime=u[23]-u[24];
-    if(u[30]==0. && u[23]>=0. && impactTime<1.63)
+    // Zero is the idle pose, including Bullet off and the wait between shots.
+    if(u[30]==0. && u[23]>0. && impactTime<1.63)
         sum=wake(src,sum,uv,size,u[23],u[29],u[24],strikePoint(u),uint(u[28]),u);
     if(u[4]==4. && impactTime>=0. && impactTime<.85){
         float2 p=(pos.xy-.5*size)/min(size.x,size.y)-glassScreen(float3(strikePoint(u),.0045),u);
